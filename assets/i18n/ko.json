@@ -1,4 +1,5 @@
 {
+ "Agent API on 127.0.0.1:%d.": "에이전트 API가 127.0.0.1:%d 포트에서 실행 중입니다.",
  "Chassis collision with %s at %s (normal %s)": "섀시 충돌: %s, 위치 %s (법선 %s)",
  "Assembly inventory conflict: %s.": "조립 재고 불일치: %s.",
  "TRACK\n": "트랙\n",
@@ -29,7 +30,7 @@
  "Manual emergency stop": "수동 비상 정지",
  "F8 emergency stop": "F8 비상 정지",
  "Space key": "Space 키",
- "The starting lights stand on the gym track.": "출발 신호등이 gym 트랙 위에 서 있습니다.",
+ "The starting lights stand on the gym track.": "출발 신호등이 체육관 트랙 위에 서 있습니다.",
  "Starting sequence cancelled.": "출발 시퀀스가 취소되었습니다.",
  "Starting signal: four lamps 1.5 s apart, random 3-6 s go.": "출발 신호: 4개의 램프가 1.5 s 간격, 무작위 3-6 s 후 출발.",
  "Starting signal GO. Motion remains under keyboard or Python control.": "출발 신호 GO. 움직임은 키보드 또는 Python 제어로 유지됩니다.",
@@ -50,7 +51,7 @@
  "Invalid Python command packet size": "잘못된 Python 명령 패킷 크기",
  "Loopback connection failed": "루프백 연결 실패",
  "Python requested emergency stop": "Python이 비상 정지를 요청함",
- "Competition gym": "대회 gym",
+ "Competition gym": "대회 체육관",
  "TYPE-1 mat": "TYPE-1 매트",
  "Strong light": "강한 조명",
  "Weak light": "약한 조명",
