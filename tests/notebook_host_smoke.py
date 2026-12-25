@@ -21,9 +21,10 @@ ROOT = Path(__file__).resolve().parents[1]
 HOST = Path(os.environ.get("JAJUCHA_NOTEBOOK_HOST", ROOT / "python_bridge" / "notebook_host.py"))
 
 
-def send_message(sock: socket.socket, value: dict) -> None:
+def send_message(sock: socket.socket, value: dict, images: bytes = b"") -> None:
+    """Raw images follow the text; its "image_sizes" says how to divide them."""
     data = json.dumps(value).encode("utf-8")
-    sock.sendall(struct.pack("!I", len(data)) + data)
+    sock.sendall(struct.pack("!I", len(data)) + data + images)
 
 
 def read_exact(sock: socket.socket, count: int) -> bytes:
@@ -46,9 +47,9 @@ class NotebookHostSmoke(unittest.TestCase):
         self.temp_root = tempfile.TemporaryDirectory(prefix="jajucha-kernel-")
         self.port_file = Path(self.temp_root.name) / "kernel-port.json"
         self.port = 0
-        self.token = "smoke-token-not-a-production-secret"
+        self.token = "-smoke-token-not-a-production-secret"  # 1 in 64 random tokens starts with a dash
         self.process = subprocess.Popen(
-            [sys.executable, str(HOST), "--port", "0", "--port-file", str(self.port_file), "--token", self.token],
+            [sys.executable, str(HOST), "--port", "0", "--port-file", str(self.port_file), "--token=" + self.token],
             cwd=ROOT,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
@@ -71,19 +72,18 @@ class NotebookHostSmoke(unittest.TestCase):
         self.sock.settimeout(12)
         send_message(self.sock, {"type": "hello", "role": "godot", "token": self.token})
         self.assertEqual(read_message(self.sock)["type"], "ready")
-        ok, encoded = cv2.imencode(".png", np.full((400, 640, 3), (20, 90, 160), np.uint8))
-        self.assertTrue(ok)
-        image = base64.b64encode(encoded).decode("ascii")
+        image = np.full((400, 640, 3), (20, 90, 160), np.uint8).tobytes()             # red, green, blue
+        names = ("left_rgb", "center_rgb", "right_rgb", "depth")
+        self.sensor_images = image * len(names)
         self.frame_id = 1
         self.sim_time_s = 12.5
         self.sensor_payload = {
             "type": "sensor_frame", "frame_id": self.frame_id, "timestamp_s": self.sim_time_s,
-            "images_png_b64": {name + "_rgb": image for name in ("left", "center", "right")},
-            "depth_gray_png_b64": image, "depth_valid_png_b64": image,
+            "image_sizes": [[name, len(image)] for name in names],
             "lidar_angles_deg": list(np.linspace(-180, 180, 409)),
             "lidar_ranges_mm": [1000] * 409,
         } | {"token": self.token}
-        send_message(self.sock, self.sensor_payload)
+        send_message(self.sock, self.sensor_payload, self.sensor_images)
 
     def tearDown(self) -> None:
         try:
@@ -113,7 +113,7 @@ class NotebookHostSmoke(unittest.TestCase):
                 self.sim_time_s += 0.05
                 frame = dict(self.sensor_payload)
                 frame.update(frame_id=self.frame_id, timestamp_s=self.sim_time_s)
-                send_message(self.sock, frame)
+                send_message(self.sock, frame, self.sensor_images)
             try:
                 message = read_message(self.sock)
             except TimeoutError:
@@ -139,8 +139,23 @@ class NotebookHostSmoke(unittest.TestCase):
         self.assertTrue(any("42" in item.get("text", "") for item in first))
         second = self.execute(2, 2, "print(value + 1)")
         self.assertTrue(any("43" in item.get("text", "") for item in second))
-        sensors = self.execute(3, 3, "from jchm import camera, lidar\nframe = camera.get_image()\nangles, ranges = lidar.get_lidar()\nprint(frame.shape, len(angles), int(ranges[0]))")
-        self.assertTrue(any("(400, 640, 3) 409 1000" in item.get("text", "") for item in sensors), sensors)
+        sensors = self.execute(3, 3, "from jchm import camera, lidar\nframe = camera.get_image()\nangles, ranges = lidar.get_lidar()\nprint(frame.shape, len(angles), int(ranges[0]), frame[5, 7].tolist())")
+        self.assertTrue(any("(400, 640, 3) 409 1000 [160, 90, 20]" in item.get("text", "") for item in sensors), sensors)
+
+    def test_grid_front_and_images_on_request(self) -> None:
+        code = (
+            "import numpy as np\nfrom jchm import camera\n"
+            "picture = np.zeros((400, 640, 3), np.uint8)\npicture[299:309, :300] = 255\n"
+            "(V, L, R), grid = camera.gridFront(picture)\n"
+            "print('GRID', [abs(v - 90) <= 2 for v in V[:3]], V[3:], L, R, grid.shape)\n"
+            "print('LEFT', camera.get_image('left').shape)"
+        )
+        messages = self.execute(6, 6, code)
+        output = "".join(item.get("text", "") for item in messages)
+        self.assertIn("GRID [True, True, True] [200, 200, 200, 200]", output)
+        self.assertIn("(200, 640, 3)", output)
+        self.assertIn("LEFT (400, 640, 3)", output)
+        self.assertTrue(any(item.get("type") == "sensor_images" and "left_rgb" in item.get("images", []) for item in messages), messages)
 
     def test_input_output_and_control(self) -> None:
         messages = self.execute(4, 4, "answer = input('Name? ')\nprint('안녕하세요', answer)", input_value="Jajucha")

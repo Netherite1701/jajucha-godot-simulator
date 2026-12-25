@@ -79,14 +79,14 @@ Start/finish: four LEDs light at 1.5 s intervals, all go off after a random 3-6 
 
 | Item | Manual | Simulator now | Where in sim |
 |---|---|---|---|
-| Steering limit | +/-20 deg per wheel, 2 deg per unit (car manual, p. 282) | 35 deg for full lock (tuned; physical maximum unverified) | `calibration.json` `rig.steering_limit_deg` (also `steering_limit_deg` in main.gd, default 28) |
+| Steering limit | +/-20 deg per wheel, 2 deg per unit (car manual, p. 282) | 20 deg at full lock, matches; effective wheelbase 0.144 m fitted to real run logs | `calibration.json` `rig.steering_limit_deg`, `rig.wheelbase_m` |
 | Servo to steering | Left and right wheels independent (car manual, p. 281) | One bicycle-model angle from `-(left + right) / 20` times the limit; per-wheel angles lost | `_handle_notebook_message` (`notebook_control`), `apply_python_command` |
 | Single-wheel command | `set_motor(-10, 0, 0)` turns only the left wheel 20 deg (car manual, p. 282) | Becomes half lock, about 17.5 deg of body steering | `_handle_notebook_message` |
 | Wheel diameter | 6.5 cm (car manual, p. 284) | Tire cylinder radius 0.040 m (80 mm diameter); visual only | `top_radius` in the wheel-building code of main.gd; `calibration.json` `tire_diameter_m` is null |
 | Speed per unit | about 5.13 cm/s per unit, -30..30 (car manual, p. 284) | 0.0513 m/s per unit, matches | `_handle_notebook_message` |
 | Speed range | up to about 154 cm/s at 30, derived (car manual, pp. 281, 284) | Clamped to 0.6156 m/s (about 12 units) | `calibration.json` `rig.speed_cap_mps` |
 | Drive model | Rear-wheel drive BLDC, gear 38:15 (car manual, p. 284) | Kinematic bicycle, speed ramps by acceleration/braking | `wheelbase_m` 0.183 (unconfirmed), `calibration.json` `rig.acceleration_mps2`, `braking_mps2` |
-| LiDAR | 300-450 points, 12 m, 0.05 m blind (car manual, p. 294) | 409 rays, 12 m, 0.05 m; angles deg, ranges mm | `calibration.json` `lidar`; `_receive_python_packets` path sends `lidar_angles_deg`, `lidar_ranges_mm` |
+| LiDAR | 300-450 points, 12 m, 0.05 m blind (car manual, p. 294) | 0.71 deg steps as in real logs, only rays with a return, about 10 Hz, 5 mm noise | `calibration.json` `lidar`; `cast_lidar_rays` |
 | Camera | 640 x 400 (car manual, p. 171) | 640 x 400; side cameras share the center optics | `calibration.json` `coordinate_frame.image_size_wh_px`, `rig.side_intrinsics_status` |
 | Depth image | Stereo depth, near = bright (car manual, p. 287) | Depth encoded as 255 * 0.4 / distance, 640 x 400 fallback | `compute_stereo_depth`; `calibration.json` `rig.stereo_baseline_m` (0.058, derived) |
 | Camera height | Not stated in digests | 0.099 m calibrated vs 0.075 m photo estimate, unresolved | `calibration.json` `rig.camera_height_*` |

@@ -13,7 +13,14 @@ func run_checks() -> void:
 	root.add_child(simulator)
 	await process_frame
 	simulator.start_python_bridge()
-	await create_timer(4.0).timeout
+	# The activity list is short and the controller writes to it many times a second,
+	# so look for its start message while waiting.
+	var saw_supplied_controller := false
+	for step in 40:
+		await create_timer(0.1).timeout
+		for entry: String in simulator.event_log:
+			if entry.contains("user_supplied_controller.py"):
+				saw_supplied_controller = true
 	if not _check(simulator.python_running, "Python bridge process must remain active"):
 		print("BRIDGE_DIAGNOSTIC pid=%d running=%s socket=%d status=%s events=%s" % [simulator.python_process_id, OS.is_process_running(simulator.python_process_id) if simulator.python_process_id > 0 else false, simulator.py_socket_state, simulator.status_label.text, JSON.stringify(simulator.event_log)])
 		_finish(simulator, 1)
@@ -27,10 +34,6 @@ func run_checks() -> void:
 	if not _check(simulator.camera_images.has("center_rgb"), "center camera frames must reach Python"):
 		_finish(simulator, 1)
 		return
-	var saw_supplied_controller := false
-	for entry: String in simulator.event_log:
-		if entry.contains("user_supplied_controller.py"):
-			saw_supplied_controller = true
 	if not _check(saw_supplied_controller, "the supplied BEV code must start through the bridge"):
 		_finish(simulator, 1)
 		return

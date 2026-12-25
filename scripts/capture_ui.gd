@@ -23,6 +23,9 @@ func capture() -> void:
 	DirAccess.make_dir_recursive_absolute(output_dir)
 	await settle()
 	var ui: SimulatorDashboard = simulator.dashboard
+	# A notebook recovered from an earlier session would cover the track and take the mouse.
+	for dialog: Node in simulator.find_children("*", "AcceptDialog", true, false):
+		(dialog as Window).hide()
 	assert(ui.camera_views.size() == 3)
 	assert(ui.world_viewport.world_3d == simulator.get_world_3d())
 	for resolution: Vector2i in [Vector2i(1440, 900), Vector2i(1280, 720), Vector2i(1080, 680)]:
@@ -35,7 +38,7 @@ func capture() -> void:
 			for camera: TextureRect in ui.camera_views.values():
 				assert(camera.is_visible_in_tree())
 				assert(Rect2(Vector2.ZERO, Vector2(resolution)).encloses(camera.get_global_rect()))
-			for button: Button in ui.controls.values():
+			for button: Button in ui.controls.values() + [ui.track_select, ui.light_select]:
 				assert(Rect2(Vector2.ZERO, Vector2(resolution)).encloses(button.get_global_rect()))
 			await save_view("%s_%dx%d" % [["overview", "vision", "setup"][tab], resolution.x, resolution.y])
 	root.size = Vector2i(1440, 900)

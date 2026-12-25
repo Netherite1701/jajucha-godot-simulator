@@ -1,5 +1,14 @@
 # Supplied controller changes
 
+## 2026-12-24 retune
+
+`user_supplied_controller.py`, `verified_lap_controller.py` and the
+Verified Lap notebook cell now hold the same rewritten controller: camera lane
+detection plus LiDAR (wall following in the tunnel), for 20 degree steering and
+the new gym visuals. Its parameters are in the block at the top. It places
+the LiDAR 71.7 mm ahead of the rear axle (38.7 mm before the TYPE-1 mat fit). The text below
+describes the earlier version.
+
 The pasted source is preserved byte-for-byte in
 `python_bridge/user_supplied_original.txt`. The active file is
 `python_bridge/user_supplied_controller.py`. It keeps the supplied camera

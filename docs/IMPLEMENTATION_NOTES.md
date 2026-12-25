@@ -51,21 +51,29 @@ a misreading and there is no conflict.
 | Center distortion | `[0.084568, -0.072728, -0.000606, 0.004212, 0.0]` | same calibration file |
 | Outer cameras | copies of center K/distortion | provisional; no independent calibration supplied |
 | Optical height | 99.009 mm | archived working-run calibration |
-| Photo height estimate | 75 mm | conflicting annotated photo estimate; needs physical remeasurement |
-| Outer-camera baseline | 58 mm | derived from 29 mm adjacent openings; lens centers unverified |
+| Camera bar, lower edge | 75 mm | dimension sketch; this is the bar, not the lens. Frames on the TYPE-1 mat put the lens at 97-98 mm |
+| Outer-camera baseline | 58 mm | twice the 29.0 mm lens spacing the owner measured on the camera bar |
 | Vehicle width | 177.6 mm | measured from supplied photo |
 | Tire width | 27 mm | measured from supplied photo |
 | Camera front setback | 53 mm | annotated photo measurement |
-| LiDAR front setback | 150 mm | annotated photo measurement |
+| LiDAR front setback | 117 mm | 64 mm behind the camera, fitted to two runs on the TYPE-1 mat; was 150 mm |
 | LiDAR minimum range | 50 mm | archived manual/interface notes |
 | LiDAR maximum range | 12 m | archived manual/interface notes |
-| LiDAR samples per turn | 409 (editable) | within the 300–450 manual range |
+| LiDAR rays per turn | 507 (0.71 deg), no-return rays omitted | step measured from real run logs |
 | LiDAR height | 75 mm | provisional photo estimate |
 
-The car manual gives +/-20 degrees per front wheel at 2 degrees per unit, with
-independent servos (`docs/manual/car-manual.md`, p. 282), and 65 mm wheels
-(p. 284). The 35 degrees in `calibration.json` is a simulator tuning value, not
-a hardware figure. See "Where the simulator differs" in `docs/manual/README.md`.
+Steering follows the car manual (2 degrees per unit, +/-20 degrees). Two real
+runs with LiDAR (2026-12-24, scan-matching odometry) fit an effective wheelbase
+of 0.144 m, a turning radius of about 0.37 m at full lock. Commands take effect
+after 0.15 s. Lane-line geometry in the same runs puts the camera horizon at row
+218 and its height near 0.105 m, which supports the 0.099 m calibration.
+Wheel diameter is 65 mm in the manual (p. 284); the 80 mm mesh is visual only.
+The lap controller was rewritten and retuned for this steering and the new
+visuals (2026-12-24). Full camera laps in this scene take 75-90 s; three of four
+completed attempts finished and one stalled in the last S-bends.
+Those stalls came from the simulator: it gave controllers only about 5 images per
+simulated second. Since that was fixed (see Motion and protocol), all five gym laps
+finished, in 53-57 s.
 
 Wheelbase (initially 183 mm), chassis length (initially 252 mm), exact body
 depth, tire diameter (initially 80 mm visually), front-edge-to-rear-axle
@@ -90,12 +98,17 @@ calibration.
 
 The vehicle uses a controlled bicycle model. Wheels are visual, tire dynamics
 are not simulated, and ramp contact follows a simple grade model. Requested
-speed uses the supplied controller's command conversion of 0.0513 m/s per motor unit, capped
-at 0.6156 m/s. These are commands, not measured vehicle dynamics.
+speed follows the real car where it was measured (LiDAR odometry of four runs, 2026-12-24):
+0.198 m/s at motor 3, 0.249 at 4 and 0.325 at 6. Above 7 it is the supplied controller's
+0.0513 m/s per unit, capped at 0.6156 m/s; the few samples at motor 10 suggest the car is
+faster there.
 
-Godot advances motion at 40 Hz and targets complete sensor bundles at 10 Hz
+Godot advances motion at 40 Hz and sends sensor bundles at 20 Hz
 over `127.0.0.1:8765`. Messages have a four-byte network-order length followed
-by UTF-8 JSON. Images are lossless PNG in base64; LiDAR angles and ranges are
+by UTF-8 JSON. Images are raw RGB in base64, and only
+those the controller asks for are sent (stereo depth is computed on request as well).
+Packing all of them as PNG had cut the real rate to about 5 images per simulated second,
+against a control loop of about 25 per second on the car. LiDAR angles and ranges are
 plain arrays. The driving controller uses rendered sensor inputs and static
 calibration. Diagnostic packets also carry vehicle pose for recording and
 verification; the controller does not read that pose, course coordinates,
@@ -146,3 +159,38 @@ Causes and fixes:
 Per-attempt `run_<timestamp>/` folders hold captures, commands, and trajectory
 data; the lap runner reports the outcome in `result.json` and requires the whole
 ordered circuit before reporting success.
+
+## Gym world, reflections and camera effects
+
+- `scripts/gym_world.gd` rebuilds the practice gym of the recorded runs: hall walls from LiDAR, heights from camera frames, colours sampled from the frames. Fixtures are approximations.
+- The tunnel is the U-turn at the bottom-left of the course (0.42 m wide, 0.30 m walls, dark, no lane lines inside). The track-build manual's drawing differs (220 mm high).
+- The hill is off (`calibration.json` `track.hill_enabled`), because the recorded venue had a flat start straight.
+- Floor reflections are planar: each sensor camera has a half-size mirrored twin (`_build_reflections`, `assets/shaders/reflective_floor.gdshader`).
+- Auto exposure, noise and motion blur are applied by the lens shader (`calibration.json` `camera_effects`).
+
+## TYPE-1 mat
+
+The practice mat of the 2026-12-24 strong/weak light recordings. Choose it above the track
+view, or start with `-- --track=type1 --light=weak`. The gym stays the default.
+
+- Only the floor and its tape are modelled. The room's walls and furniture are left out on
+  purpose, so the LiDAR returns nothing there.
+- The lines come from one top-down photo, rectified on the 400 mm floor tiles. Against the
+  photo they are off by 1.6 mm (median) and 8.6 mm at worst. Size check: LiDAR odometry of
+  the same runs gives 401.8 mm per tile, so the scale is good to about 1-2 %.
+- `tools/build_type1_track.py` holds every line in millimetres and draws
+  `assets/tracks/type1_mat.png`.
+- Mat 3.27 x 1.99 m, tape 22 mm, lane 407 mm between tape centres, outer loop
+  2.62 x 1.47 m, big curve radius 732.5 mm outside and 325.5 mm inside.
+- Light: "weak" is 0.88 of "strong". In the recordings the road was about 0.94 times as
+  bright and the grain 1.28 times as strong, because daylight reached the room in both.
+  The same factor is applied to the gym, where it was not measured.
+- The real frames also show glare from windows on the mat. The simulator does not, because
+  there is no room to reflect.
+- **Run controller** starts `python_bridge/jepa_driver.py` here, the driver from the real
+  car; `notebooks/TYPE-1_Tape_Driver.ipynb` holds the same code. The only change is
+  `IN_SIMULATOR`: an empty LiDAR scan is accepted in the simulator, never on the car.
+- `jchm.camera.gridFront` follows the car manual, pp. 303-324. Its source was not available.
+- Driver check: nine runs of 45-75 s (both lights, both directions, four start places)
+  stayed inside the lane with all wheels. A lap takes about 33 s.
+- The gym's lap controller is not tuned for this mat.

@@ -17,14 +17,15 @@ _api_lock = threading.Lock()
 _api_connection: socket.socket | None = None
 
 
-def _read_exact(connection: socket.socket, size: int) -> bytes:
-    data = bytearray()
-    while len(data) < size:
-        block = connection.recv(size - len(data))
-        if not block:
+def _read_exact(connection: socket.socket, size: int) -> bytearray:
+    data = bytearray(size)
+    view, done = memoryview(data), 0
+    while done < size:
+        got = connection.recv_into(view[done:])
+        if not got:
             raise ConnectionError("Jajucha simulator disconnected")
-        data.extend(block)
-    return bytes(data)
+        done += got
+    return data
 
 
 def _recv(connection: socket.socket) -> dict:
@@ -32,7 +33,12 @@ def _recv(connection: socket.socket) -> dict:
     if not 0 < size <= 16 * 1024 * 1024:
         raise ValueError("Jajucha response exceeds the size limit")
     import json
-    return json.loads(_read_exact(connection, size).decode("utf-8"))
+    value = json.loads(_read_exact(connection, size).decode("utf-8"))
+    if "image_sizes" in value:                    # raw RGB images follow the text, in this order
+        images = {name: _read_exact(connection, int(count)) for name, count in value.pop("image_sizes")}
+        if "frame" in value:
+            value["frame"]["images_raw"] = images
+    return value
 
 
 def _send(connection: socket.socket, value: dict) -> None:
@@ -74,35 +80,82 @@ def _rpc(operation: str, **payload) -> dict:
     return result
 
 
+def _pixels(frame: dict, name: str) -> np.ndarray:
+    raw = frame.get("images_raw", {}).get(name)
+    if raw is None or len(raw) != 400 * 640 * 3:
+        raise RuntimeError("simulator camera returned an invalid 640 x 400 image")
+    return cv2.cvtColor(np.frombuffer(raw, np.uint8).reshape(400, 640, 3), cv2.COLOR_RGB2BGR)
+
+
+def grid_front(image, cols=7, rows=3, y_max=200, ths1=100, ths2=300,
+              v_line_color=(39, 157, 47), h_line_color=(0, 0, 255),
+              v_point_color=(18, 246, 255), u_point_color=(221, 0, 255)):
+    """((V, L, R), grid image), as the car manual describes it on pp. 303-324.
+
+    The lower y_max rows are blurred (3 x 3) and run through Canny. V holds, per vertical
+    line from left to right, the pixels from the bottom up to the first edge (y_max where
+    there is none). L and R hold, per horizontal line from the top down, the pixels from
+    the middle to the first edge on that side (half the width where there is none).
+    """
+    image = np.asarray(image)
+    height, width = image.shape[:2]
+    y_max = int(min(y_max, height - 1))
+    area = np.ascontiguousarray(image[height - 1 - y_max:height - 1])
+    edges = cv2.Canny(cv2.GaussianBlur(area, (3, 3), 0), ths1, ths2)
+    grid = cv2.cvtColor(edges, cv2.COLOR_GRAY2BGR)
+    middle = width // 2
+    columns = [width * (i + 1) // (cols + 1) for i in range(cols)]
+    lines = [y_max * (i + 1) // (rows + 1) for i in range(rows)]
+    for x in columns:
+        cv2.line(grid, (x, 0), (x, y_max - 1), v_line_color, 2)
+    for y in lines:
+        cv2.line(grid, (0, y), (width - 1, y), h_line_color, 2)
+
+    def first(pixels, missing):
+        hits = np.flatnonzero(pixels)
+        return int(hits[0]) if hits.size else missing
+
+    V = [first(edges[::-1, x], y_max) for x in columns]
+    L = [first(edges[y, middle::-1], middle) for y in lines]
+    R = [first(edges[y, middle:], width - middle) for y in lines]
+    for x, up in zip(columns, V):
+        if up < y_max:
+            cv2.circle(grid, (x, y_max - 1 - up), 5, v_point_color, -1)
+    for y, left, right in zip(lines, L, R):
+        if left < middle:
+            cv2.circle(grid, (middle - left, y), 5, u_point_color, -1)
+        if right < width - middle:
+            cv2.circle(grid, (middle + right, y), 5, u_point_color, -1)
+    return (V, L, R), grid
+
+
 class _Camera:
     def __init__(self):
-        self._last_frame = -1
+        self._last_frame = {}
 
-    def _frame(self, after: int = -1) -> dict:
-        result = _rpc("sensor", after_frame=after)
-        self._last_frame = int(result["frame"].get("frame_id", self._last_frame))
-        return result["frame"]
+    def _frame(self, image: str = "") -> dict:
+        """The newest sensor frame. With an image name: one that is newer than the last of that name."""
+        if not image:
+            return _rpc("sensor", images=[])["frame"]
+        frame = _rpc("sensor", after_frame=self._last_frame.get(image, -1), images=[image])["frame"]
+        self._last_frame[image] = int(frame.get("frame_id", -1))
+        return frame
 
     def get_image(self, source: str = "center") -> np.ndarray:
-        if str(source).lower() == "depth":
-            return self.get_depth()
-        if str(source).lower() == "lidar":
-            return lidar.render()
-        frame = self._frame(self._last_frame)
         key = str(source).lower()
+        if key == "depth":
+            return self.get_depth()
+        if key == "lidar":
+            return lidar.render()
         if key not in ("left", "center", "right"):
             raise ValueError("camera source must be left, center, right, depth, or lidar")
-        raw = base64.b64decode(frame["images_png_b64"][key + "_rgb"])
-        image = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
-        if image is None or image.shape[:2] != (400, 640):
-            raise RuntimeError("simulator camera returned an invalid 640 x 400 image")
-        return image
+        return _pixels(self._frame(key + "_rgb"), key + "_rgb")
 
     def get_depth(self) -> np.ndarray:
-        frame = self._frame()
-        raw = base64.b64decode(frame["depth_gray_png_b64"])
-        image = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
-        return image if image is not None else np.zeros((400, 640, 3), np.uint8)
+        return _pixels(self._frame("depth"), "depth")
+
+    def gridFront(self, image, *args, **options):
+        return grid_front(image, *args, **options)
 
     def show_image(self, image, source="center", quality=80) -> None:
         array = np.asarray(image)

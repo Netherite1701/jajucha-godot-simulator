@@ -44,14 +44,15 @@ get_ipython().user_ns["__builtins__"] = _jchm_user_builtins
 '''
 
 
-def _recv_exact(connection: socket.socket, count: int) -> bytes:
-    chunks = bytearray()
-    while len(chunks) < count:
-        block = connection.recv(count - len(chunks))
-        if not block:
+def _recv_exact(connection: socket.socket, count: int) -> bytearray:
+    data = bytearray(count)
+    view, done = memoryview(data), 0
+    while done < count:
+        got = connection.recv_into(view[done:])
+        if not got:
             raise ConnectionError("peer closed")
-        chunks.extend(block)
-    return bytes(chunks)
+        done += got
+    return data
 
 
 def _recv_message(connection: socket.socket) -> dict[str, Any]:
@@ -61,15 +62,30 @@ def _recv_message(connection: socket.socket) -> dict[str, Any]:
     value = json.loads(_recv_exact(connection, size).decode("utf-8"))
     if not isinstance(value, dict):
         raise ValueError("message must be an object")
+    if "image_sizes" in value:
+        value["images_raw"] = _recv_images(connection, value.pop("image_sizes"))
     return value
 
 
+def _recv_images(connection: socket.socket, sizes: list) -> dict[str, bytearray]:
+    """Raw RGB images that follow a message, in the order of its "image_sizes"."""
+    if sum(int(size) for _, size in sizes) > MAX_MESSAGE or any(int(size) < 0 for _, size in sizes):
+        raise ValueError("image sizes rejected")
+    return {str(name): _recv_exact(connection, int(size)) for name, size in sizes}
+
+
 def _send_message(connection: socket.socket, lock: threading.Lock, message: dict[str, Any]) -> None:
+    images = message.get("images_raw")
+    if images is not None:
+        message = {key: value for key, value in message.items() if key != "images_raw"}
+        message["image_sizes"] = [[name, len(data)] for name, data in images.items()]
     body = json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     if len(body) > MAX_MESSAGE:
-        body = json.dumps({"type": "error", "message": "output exceeded 16 MiB"}).encode()
+        body, images = json.dumps({"type": "error", "message": "output exceeded 16 MiB"}).encode(), None
     with lock:
         connection.sendall(struct.pack("!I", len(body)) + body)
+        for data in (images or {}).values():
+            connection.sendall(data)
 
 
 class NotebookHost:
@@ -92,6 +108,7 @@ class NotebookHost:
         self.latest_frame: dict[str, Any] | None = None
         self.frame_condition = threading.Condition()
         self.last_frame_id = -1
+        self.wanted_images = {"center_rgb"}
         local_app_data = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
         self.log_path = local_app_data / "JajuchaGodotSimulatorData" / "logs" / "notebook_host.log"
         self.log_lock = threading.Lock()
@@ -293,17 +310,36 @@ class NotebookHost:
                 self.connection = None
                 self.running = False
 
+    def _want_images(self, needed: set[str]) -> None:
+        """Ask the simulator for images it is not sending yet."""
+        if needed <= self.wanted_images or self.connection is None:
+            return
+        self.wanted_images |= needed
+        _send_message(self.connection, self.send_lock, {"type": "sensor_images", "images": sorted(self.wanted_images)})
+
+    def _has_images(self, needed: set[str]) -> bool:
+        frame = self.latest_frame or {}
+        return needed <= set(frame.get("images_raw", {}))
+
     def _api_call(self, request: dict[str, Any]) -> dict[str, Any]:
         operation = str(request.get("operation", ""))
         if operation == "sensor":
             after = int(request.get("after_frame", -1))
+            needed = set(request.get("images", []))
+            self._want_images(needed)
             deadline = time.monotonic() + 4.0
             with self.frame_condition:
-                while (self.latest_frame is None or self.last_frame_id <= after) and time.monotonic() < deadline:
+                while (self.latest_frame is None or self.last_frame_id <= after or not self._has_images(needed)) and time.monotonic() < deadline:
                     self.frame_condition.wait(0.2)
                 if self.latest_frame is None:
                     return {"type": "api_result", "ok": False, "error": "No simulator sensor frames are available."}
-                return {"type": "api_result", "ok": True, "frame": self.latest_frame}
+                if not self._has_images(needed):
+                    return {"type": "api_result", "ok": False, "error": "The simulator sent no image for: " + ", ".join(sorted(needed))}
+                frame = self.latest_frame
+            # Only what was asked for: LiDAR and clock reads stay small and quick.
+            reply = {key: value for key, value in frame.items() if key not in ("images_raw", "token")}
+            images = {name: data for name, data in frame.get("images_raw", {}).items() if name in needed}
+            return {"type": "api_result", "ok": True, "frame": reply, "images_raw": images}
         if operation == "control":
             command = request.get("command", {})
             if not isinstance(command, dict):

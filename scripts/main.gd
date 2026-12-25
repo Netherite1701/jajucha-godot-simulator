@@ -1,14 +1,32 @@
 extends Node3D
 
+const GymWorld := preload("res://scripts/gym_world.gd")
+const Type1Track := preload("res://scripts/type1_track.gd")
+
+# Both tracks are always built, 100 m apart; only the selected one is drawn.
+const TYPE1_ORIGIN := Vector3(100.0, 0.0, 0.0)
+const TRACKS := {
+	"gym": {"label": "Competition gym", "controller": "user_supplied_controller.py", "origin": Vector3.ZERO, "center": Vector3(0.45, 0.0, 0.45), "fit_m": 6.6, "top_m": 11.5, "background": Color8(150, 148, 150)},
+	"type1": {"label": "TYPE-1 mat", "controller": "jepa_driver.py", "origin": TYPE1_ORIGIN, "center": TYPE1_ORIGIN, "fit_m": 2.7, "top_m": 4.4, "background": Type1Track.SURROUNDINGS},
+}
+# Weak against strong as in the 2026-12-24 recordings: daylight kept the difference small.
+const LIGHTS := {
+	"strong": {"label": "Strong light", "level": 1.0},
+	"weak": {"label": "Weak light", "level": 0.88},
+}
+# Sensor render field of view relative to the lens (see camera_lens.gdshader).
+const LENS_OVERSCAN := 0.9
+const MIRROR_SIZE := Vector2i(320, 200)
+# Cull-mask bits 11-13 carry no geometry; the floor shader reads them to pick its mirror.
+const CAMERA_ID_BIT := 10
 const TILE_SIZE: float = 0.9
 const PANEL_THICKNESS_M: float = 0.003
 const VEHICLE_WIDTH_M: float = 0.1776
 const TIRE_WIDTH_M: float = 0.027
 const VISUAL_CHASSIS_LENGTH_M: float = 0.252 # provisional body length from reference mesh layout
 const CAMERA_HEIGHT_M: float = 0.09900903
-const CAMERA_HEIGHT_PHOTO_ESTIMATE_M: float = 0.075
 const CAMERA_SETBACK_FROM_FRONT_M: float = 0.053
-const LIDAR_SETBACK_FROM_FRONT_M: float = 0.150
+const LIDAR_SETBACK_FROM_FRONT_M: float = 0.117
 const ADJACENT_CAMERA_SPACING_M: float = 0.029
 const FRONT_EDGE_FROM_REAR_AXLE_M: float = 0.18869332307
 const LIDAR_HEIGHT_M: float = 0.075
@@ -42,8 +60,11 @@ var steering_input: float = 0.0
 var target_steering: float = 0.0
 var speed_request_mps: float = 0.0
 var commanded_speed_mps: float = 0.0
-var steering_limit_deg: float = 28.0
-var wheelbase_m: float = 0.183
+var steering_limit_deg: float = 20.0
+var wheelbase_m: float = 0.144
+var command_latency_s: float = 0.15
+var command_queue: Array[Dictionary] = []
+var lidar_noise_m: float = 0.005
 var speed_cap_mps: float = 0.6156
 var acceleration_mps2: float = 0.60
 var braking_mps2: float = 1.50
@@ -55,8 +76,20 @@ var camera_images: Dictionary = {}
 var camera_mount_transforms: Array[Transform3D] = []
 var camera_output_viewports: Dictionary = {}
 var camera_lens_materials: Array[ShaderMaterial] = []
+var mirror_cameras: Array[Camera3D] = []
+var floor_materials: Array[ShaderMaterial] = []
+var exposure_gain: float = 1.0
+var track_name := "gym"
+var light_name := "strong"
+# The recorded venue had no hill on the start straight; enable it to practise the ramp.
+var hill_enabled: bool = false
+var camera_effects := {"auto_exposure": true, "noise": true, "motion_blur_s": 0.015, "reflections": true}
 var depth_image: Image
 var depth_validity_image: Image
+var depth_frame_id := -4 # sensor frame the depth image belongs to
+# Images the running controller asks for; packing the others would only slow the simulation.
+var notebook_images: Array = ["center_rgb"]
+var python_images: Array = ["center_rgb"]
 var lidar_angles_deg := PackedFloat32Array()
 var lidar_ranges_mm := PackedFloat32Array()
 var lidar_hits: Array[Vector3] = []
@@ -87,7 +120,7 @@ var tile_textures: Dictionary = {}
 var event_log: Array[String] = []
 var stop_reason: String = ""
 var collision_flash: float = 0.0
-var lidar_ray_count: int = 409
+var lidar_ray_count: int = 507
 var sim_paused: bool = false
 var step_once: bool = false
 var starting_lights_active: bool = false
@@ -114,6 +147,7 @@ var notebook_restart_timer := 0.0
 
 func _ready() -> void:
 	add_to_group("simulator_root")
+	_load_world_options()
 	_build_environment()
 	_build_obstacles()
 	_build_vehicle()
@@ -122,7 +156,12 @@ func _ready() -> void:
 	_build_lights()
 	initialize_course()
 	build_terrain_features()
+	_build_floor_materials()
+	_build_reflections()
 	_build_starting_lights()
+	_read_track_arguments()
+	_show_track()
+	set_light(light_name)
 	start_position()
 	apply_calibration()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -181,7 +220,7 @@ func _write_packaged_self_test() -> void:
 		"track_tile_pitch_900_mm": is_equal_approx(course.cell_size.x, 0.9) and is_equal_approx(course.cell_size.z, 0.9),
 		"vehicle_starts_on_road": course.get_cell_item(course.local_to_map(course.to_local(vehicle.global_position))) == CourseData.TILE_NAMES.find("D"),
 		"three_640x400_cameras": left_viewport.size == Vector2i(640, 400) and center_viewport.size == Vector2i(640, 400) and right_viewport.size == Vector2i(640, 400),
-		"lidar_has_409_rays": lidar_ray_count == 409,
+		"lidar_has_507_rays": lidar_ray_count == 507,
 		"bundled_python_exists": not python_exe.is_empty() and FileAccess.file_exists(python_exe),
 		"starter_notebooks_present": FileAccess.file_exists(bundled_notebook) or FileAccess.file_exists("res://notebooks/Getting_Started.ipynb"),
 	}
@@ -211,7 +250,9 @@ func _physics_process(delta: float) -> void:
 	if sim_paused and not step_once:
 		return
 	step_once = false
+	_apply_queued_commands()
 	if emergency_stopped:
+		command_queue.clear()
 		speed_request_mps = 0.0
 		commanded_speed_mps = move_toward(commanded_speed_mps, 0.0, braking_mps2 * delta)
 	elif not python_override and not _notebook_editor_focused():
@@ -262,11 +303,39 @@ func _physics_process(delta: float) -> void:
 	_update_lidar_view()
 
 
+func queue_drive_command(steering: float, speed_mps: float) -> void:
+	# The car reacts about 0.15 s after set_motor (measured from real run logs).
+	command_queue.append({"at": sim_time_s + command_latency_s, "steering": steering, "speed": speed_mps})
+
+
+## Speed for a set_motor value. 3, 4 and 6 are measured on the real car (LiDAR odometry of
+## four runs, 2026-12-24); above that the old 0.0513 m/s per unit stands.
+func motor_speed_mps(units: float) -> float:
+	var size := absf(units)
+	var speed := size * 0.0513
+	if size < 7.0:
+		var points := [[0.0, 0.0], [3.0, 0.198], [4.0, 0.249], [6.0, 0.325], [7.0, 0.3591]]
+		for i in range(1, points.size()):
+			if size <= points[i][0]:
+				speed = remap(size, points[i - 1][0], points[i][0], points[i - 1][1], points[i][1])
+				break
+	return speed * signf(units)
+
+
+func _apply_queued_commands() -> void:
+	while not command_queue.is_empty() and float(command_queue[0]["at"]) <= sim_time_s:
+		var command: Dictionary = command_queue.pop_front()
+		target_steering = command["steering"]
+		speed_request_mps = command["speed"]
+
+
 func _process(delta: float) -> void:
 	if main_camera != null:
 		_update_orbit_camera()
 		if dashboard != null and dashboard.world_camera != null:
 			dashboard.sync_world_camera(main_camera)
+	if sim_paused and depth_frame_id != frame_id and camera_images.has("right_rgb") and dashboard.depth_view.is_visible_in_tree():
+		compute_stereo_depth(camera_images["left_rgb"], camera_images["right_rgb"])
 	if python_running:
 		_poll_python()
 		if py_socket_state == StreamPeerTCP.STATUS_CONNECTED and py_tcp.get_available_bytes() >= 4:
@@ -341,15 +410,24 @@ func _notebook_editor_focused() -> bool:
 	return focus is CodeEdit or focus is TextEdit or (dashboard != null and dashboard.workspace_tabs.current_tab == 1)
 
 
+## Options that decide what gets built, read before the world exists.
+func _load_world_options() -> void:
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://calibration.json"))
+	if parsed is Dictionary:
+		camera_effects.merge(parsed.get("camera_effects", {}), true)
+		hill_enabled = bool(parsed.get("track", {}).get("hill_enabled", hill_enabled))
+
+
 func _build_environment() -> void:
 	var world: WorldEnvironment = $World/WorldEnvironment
 	var env := Environment.new()
 	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color("0b1118")
+	env.background_color = TRACKS[track_name]["background"]
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color("b8c2ce")
-	env.ambient_light_energy = 0.42
-	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.ambient_light_color = Color("d8dce4")
+	env.ambient_light_energy = 0.75
+	# Linear: the gym's unshaded surfaces then show the colours sampled from real frames.
+	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 	world.environment = env
 	main_camera = Camera3D.new()
 	main_camera.name = "OrbitCamera"
@@ -362,17 +440,11 @@ func _build_environment() -> void:
 
 
 func _build_lights() -> void:
+	# Only the car and mission objects are lit; the hall is unshaded.
 	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-49.0, -28.0, 0.0)
-	sun.light_energy = 0.90
-	sun.shadow_enabled = true
+	sun.rotation_degrees = Vector3(-70.0, -28.0, 0.0)
+	sun.light_energy = 0.35
 	$World.add_child(sun)
-	var fill := OmniLight3D.new()
-	fill.position = Vector3(-2.5, 6.0, -5.0)
-	fill.light_color = Color("cbd6df")
-	fill.light_energy = 0.35
-	fill.omni_range = 16.0
-	$World.add_child(fill)
 
 
 func _build_starting_lights() -> void:
@@ -416,6 +488,9 @@ func _build_starting_lights() -> void:
 
 
 func toggle_starting_light() -> void:
+	if track_name != "gym":
+		log_event("The starting lights stand on the gym track.")
+		return
 	starting_lights_active = not starting_lights_active
 	starting_light_start_time = sim_time_s
 	starting_light_count = 0
@@ -601,6 +676,7 @@ func _sync_sensor_transforms() -> void:
 	var sensors: Array[Camera3D] = [camera_left, camera_center, camera_right]
 	for index in camera_mount_transforms.size():
 		sensors[index].global_transform = camera_rig.global_transform * camera_mount_transforms[index]
+	_sync_mirror_cameras()
 
 
 func _camera_basis_from_calibration() -> Basis:
@@ -637,6 +713,8 @@ func apply_calibration() -> void:
 	speed_cap_mps = _calibration_value(rig, "speed_cap_mps", speed_cap_mps)
 	acceleration_mps2 = _calibration_value(rig, "acceleration_mps2", acceleration_mps2)
 	braking_mps2 = _calibration_value(rig, "braking_mps2", braking_mps2)
+	command_latency_s = _calibration_value(rig, "command_latency_s", command_latency_s)
+	lidar_noise_m = _calibration_value(config.get("lidar", {}), "range_noise_m", lidar_noise_m)
 	var focal_y: float = k[1][1]
 	var principal_x: float = k[0][2]
 	var principal_y: float = k[1][2]
@@ -648,35 +726,41 @@ func apply_calibration() -> void:
 		cam.keep_aspect = Camera3D.KEEP_HEIGHT
 		var near_m := 0.01
 		var offset := Vector2(CAMERA_WIDTH * 0.5 - principal_x, principal_y - CAMERA_HEIGHT_PX * 0.5) * near_m / focal_y
-		cam.set_frustum(CAMERA_HEIGHT_PX * near_m / focal_y, offset, near_m, 30.0)
+		cam.set_frustum(CAMERA_HEIGHT_PX * near_m / (focal_y * LENS_OVERSCAN), offset, near_m, 60.0)
 	for lens: ShaderMaterial in camera_lens_materials:
 		lens.set_shader_parameter("focal_length", Vector2(k[0][0], focal_y))
+		lens.set_shader_parameter("overscan", LENS_OVERSCAN)
 		lens.set_shader_parameter("principal_point", Vector2(principal_x, principal_y))
 		lens.set_shader_parameter("radial", Vector3(dist[0], dist[1], dist[4]))
 		lens.set_shader_parameter("tangential", Vector2(dist[2], dist[3]))
+	_sync_mirror_cameras()
 	calibration_label.text = _calibration_summary(config, dist)
 
 
 func _calibration_summary(config: Dictionary, distortion: Array) -> String:
 	var rig: Dictionary = config.get("rig", {})
 	var optical_height_m: float = _calibration_value(rig, "camera_height_calibrated_m", CAMERA_HEIGHT_M)
-	var photo_height_m: float = _calibration_value(rig, "camera_height_photo_estimate_m", CAMERA_HEIGHT_PHOTO_ESTIMATE_M)
-	return "TRACK\n" + \
+	var track_text := "TRACK\n" + \
 		"900 x 900 x 3 mm panels · 11 x 6\n" + \
 		"9.9 x 5.4 m full layout (manual)\n\n" + \
 		"TUNNEL\n" + \
-		"Portal 390 x 220 mm · roof 260 x 98 mm\n\n" + \
+		"Curved U, %.0f mm wide, %.0f mm walls\n\n" % [GymWorld.TUNNEL_HALF_WIDTH_M * 2000.0, GymWorld.TUNNEL_HEIGHT_M * 1000.0]
+	if track_name == "type1":
+		track_text = "TRACK\n" + \
+			"TYPE-1 mat, %.2f x %.2f m\n" % [Type1Track.MAT_SIZE.x, Type1Track.MAT_SIZE.y] + \
+			"Lane %.0f mm between line centres\n" % [Type1Track.LANE_WIDTH_M * 1000.0] + \
+			"Measured from a photo, about 1-2 %\n\n"
+	return track_text + \
 		"VEHICLE\n" + \
 		"Width 177.6 mm · tire width 27 mm\n" + \
 		"Wheelbase %.0f mm (unconfirmed)\n\n" % [wheelbase_m * 1000.0] + \
 		"SENSORS\n" + \
 		"3 cameras · 640 x 400 px\n" + \
 		"Stereo baseline 58 mm (derived)\n" + \
-		"Height %.1f mm calibrated; %.1f mm\n" % [optical_height_m * 1000.0, photo_height_m * 1000.0] + \
-		"photo estimate (conflict)\n" + \
-		"LiDAR: 409 rays · 0.05–12 m\n" + \
+		"Height %.1f mm calibrated\n" % [optical_height_m * 1000.0] + \
+		"LiDAR: 0.71 deg steps · 0.05–12 m\n" + \
 		"Scan height 75 mm (provisional)\n\n" + \
-		"Tuned steering limit: %.0f deg (simulation)\n" % [steering_limit_deg] + \
+		"Steering limit: %.0f deg (car manual)\n" % [steering_limit_deg] + \
 		"Hardware steering and speed remain unverified."
 
 
@@ -692,29 +776,25 @@ func _calibration_value(register: Dictionary, key: String, fallback: float) -> f
 func build_terrain_features() -> void:
 	var ground := _static_body("Ground", 1, 0)
 	$World.add_child(ground)
-	var ground_mesh := BoxMesh.new()
-	ground_mesh.size = Vector3(20.0, 0.10, 14.0)
-	var floor_visual := MeshInstance3D.new()
-	floor_visual.name = "DarkStudioFloor"
-	floor_visual.mesh = ground_mesh
-	floor_visual.position = Vector3(0, -0.13, 0)
-	floor_visual.material_override = _material(Color("161e28"), 0.9)
-	ground.add_child(floor_visual)
+	var ground_size := Vector3(30.0, 0.10, 22.0)
+	var floor_position := Vector3(0, -0.13, 0)
 	var floor_collision := CollisionShape3D.new()
 	var floor_shape := BoxShape3D.new()
-	floor_shape.size = ground_mesh.size
+	floor_shape.size = ground_size
 	floor_collision.shape = floor_shape
-	floor_collision.position = floor_visual.position
+	floor_collision.position = floor_position
 	ground.add_child(floor_collision)
-	# Gridded board-base ribbon mirrors the 11 x 6 real panel assembly.
-	var board_outline := MeshInstance3D.new()
-	board_outline.name = "DocumentedFootprint"
-	var outline_mesh := BoxMesh.new()
-	outline_mesh.size = Vector3(9.94, 0.010, 5.44)
-	board_outline.mesh = outline_mesh
-	board_outline.position = Vector3(0.0, -0.045, 0.0)
-	board_mesh_material(board_outline, Color("4f5a69"))
-	$World.add_child(board_outline)
+	# The wooden floor lies just under the 3 mm foam-board panels.
+	var wood_mesh := PlaneMesh.new()
+	wood_mesh.size = Vector2(GymWorld.X_MAX - GymWorld.X_MIN, GymWorld.Z_MAX - GymWorld.Z_MIN)
+	var wood := MeshInstance3D.new()
+	wood.name = "GymFloor"
+	wood.mesh = wood_mesh
+	wood.position = Vector3((GymWorld.X_MIN + GymWorld.X_MAX) * 0.5, -PANEL_THICKNESS_M - 0.0002, (GymWorld.Z_MIN + GymWorld.Z_MAX) * 0.5)
+	wood.layers = GymWorld.FLOOR_LAYER
+	$World.add_child(wood)
+	GymWorld.build($World)
+	Type1Track.build($World, TYPE1_ORIGIN)
 	build_ramps_and_tunnel()
 	build_mission_objects()
 
@@ -723,11 +803,13 @@ func build_ramps_and_tunnel() -> void:
 	# 900 mm tread, 100 mm elevation: ramp run is explicitly provisional.
 	# The supplied manual states the raised-block height but not the exact
 	# slope-block run, so use a visibly labeled 900 mm rise/run estimate.
+	GymWorld.build_tunnel($World)
+	if not hill_enabled:
+		return
 	_build_ramp("UphillSlopeBlock", Vector3(1.35, 0.0, 2.70), Vector3(1, 0, 0), true)
 	_build_ramp("DownhillSlopeBlock", Vector3(2.25, 0.0, 2.70), Vector3(1, 0, 0), false)
 	_add_ramp_panel_overlay(Vector3i(6, 0, 5), true)
 	_add_ramp_panel_overlay(Vector3i(7, 0, 5), false)
-	_build_tunnel(Vector3(0.8, 0.001, 1.45))
 
 
 func _add_ramp_panel_overlay(cell: Vector3i, uphill: bool) -> void:
@@ -797,26 +879,91 @@ func _build_ramp(label: String, origin: Vector3, direction: Vector3, uphill: boo
 	path.add_child(collision)
 
 
-func _build_tunnel(origin: Vector3) -> void:
-	var tunnel := StaticBody3D.new()
-	tunnel.name = "CompetitionTunnel_390mmWide_220mmHigh"
-	tunnel.position = origin
-	tunnel.collision_layer = 4
-	tunnel.collision_mask = 0
-	$World.add_child(tunnel)
-	var half_w: float = 0.195
-	var height: float = 0.220
-	var length: float = 0.260 # reconstructed orientation of the documented upper sheet
-	var roof_thickness: float = 0.005 # manual 5T corrugated plastic
-	var side_thickness: float = 0.005
-	for roof_index in 4:
-		var segment_z: float = -0.14625 + roof_index * 0.0975
-		_add_static_box(tunnel, "RoofSheet_260x98mm_%02d" % roof_index, Vector3(0, height - roof_thickness * 0.5, segment_z), Vector3(length, roof_thickness, 0.098), Color("111216"), 4)
-	_add_static_box(tunnel, "LeftWall_5mm", Vector3(0, height * 0.5, -half_w + side_thickness * 0.5), Vector3(length, height, side_thickness), Color("101115"), 4)
-	_add_static_box(tunnel, "RightWall_5mm", Vector3(0, height * 0.5, half_w - side_thickness * 0.5), Vector3(length, height, side_thickness), Color("101115"), 4)
-	# Dark floor hides the lane art under the cover while the GridMap itself
-	# still retains the actual printed panel visible when the roof is removed.
-	_add_static_box(tunnel, "TunnelBlackLiner", Vector3(0, 0.001, 0), Vector3(length, 0.002, 0.384), Color("08090b"), 0)
+func _floor_material(texture: Texture2D, uv_scale: Vector2, panel_art: bool, tint: Color, near: float, graze: float) -> ShaderMaterial:
+	var material := ShaderMaterial.new()
+	material.shader = load("res://assets/shaders/reflective_floor.gdshader") as Shader
+	material.set_shader_parameter("use_texture", texture != null)
+	material.set_shader_parameter("albedo_tex", texture)
+	material.set_shader_parameter("uv_scale", uv_scale)
+	material.set_shader_parameter("panel_art", panel_art)
+	material.set_shader_parameter("tint", tint)
+	material.set_shader_parameter("reflect_near", near)
+	material.set_shader_parameter("reflect_graze", graze)
+	floor_materials.append(material)
+	return material
+
+
+func _build_floor_materials() -> void:
+	# Re-skin a runtime copy of the panel library; the saved art stays untouched.
+	var library := course.mesh_library.duplicate() as MeshLibrary
+	for item_id: int in library.get_item_list():
+		var mesh := library.get_item_mesh(item_id).duplicate() as PlaneMesh
+		var art := (mesh.material as StandardMaterial3D).albedo_texture
+		mesh.material = _floor_material(art, Vector2.ONE, true, Color.WHITE, 0.035, 0.62)
+		library.set_item_mesh(item_id, mesh)
+	course.mesh_library = library
+	for child: Node in course.get_children():
+		var panel := child as MeshInstance3D
+		if panel != null and panel.name.begins_with("TrackPanelOverRamp"):
+			var cell := course.local_to_map(Vector3(panel.position.x, 0.0, panel.position.z))
+			panel.mesh = library.get_item_mesh(course.get_cell_item(cell))
+	var wood := $World/GymFloor as MeshInstance3D
+	var wood_size := (wood.mesh as PlaneMesh).size
+	wood.material_override = _floor_material(GymWorld.floor_texture(), wood_size / 4.0, false, Color.WHITE, 0.03, 0.55)
+	var tiles := $World/Type1Track/TileFloor as MeshInstance3D
+	tiles.material_override = _floor_material(load("res://assets/tracks/terrazzo.png"), (tiles.mesh as PlaneMesh).size / 2.0, false, Color.WHITE, 0.05, 0.55)
+	(tiles.material_override as ShaderMaterial).set_shader_parameter("sensor_scale", Type1Track.SENSOR_SCALE)
+	var mat := $World/Type1Track/Mat as MeshInstance3D
+	mat.material_override = _floor_material(load("res://assets/tracks/type1_mat.png"), Vector2.ONE, false, Color.WHITE, 0.08, 0.75)
+	(mat.material_override as ShaderMaterial).set_shader_parameter("sensor_scale", Type1Track.SENSOR_SCALE)
+	var liner := $World/CompetitionTunnel/BlackLiner as MeshInstance3D
+	floor_materials.append(liner.material_override as ShaderMaterial)
+
+
+## Planar floor reflections: each sensor camera gets a twin mirrored in the floor
+## plane, rendered at half size just before it (child viewports draw first).
+func _build_reflections() -> void:
+	mirror_cameras.clear()
+	var sensors: Array[Camera3D] = [camera_left, camera_center, camera_right]
+	var names := ["mirror_left", "mirror_center", "mirror_right"]
+	for index in sensors.size():
+		var camera := sensors[index]
+		for bit in 3:
+			camera.set_cull_mask_value(CAMERA_ID_BIT + 1 + bit, bit == index and bool(camera_effects["reflections"]))
+		if not bool(camera_effects["reflections"]):
+			continue
+		var viewport := SubViewport.new()
+		viewport.name = "Mirror"
+		viewport.size = MIRROR_SIZE
+		viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+		camera.get_parent().add_child(viewport)
+		var mirror := Camera3D.new()
+		mirror.name = "MirrorCamera"
+		viewport.add_child(mirror)
+		mirror.cull_mask = camera.cull_mask & ~(GymWorld.FLOOR_LAYER | 2 | (7 << CAMERA_ID_BIT))
+		mirror.current = true
+		mirror_cameras.append(mirror)
+		for material: ShaderMaterial in floor_materials:
+			material.set_shader_parameter(names[index], viewport.get_texture())
+	for bit in 3:
+		main_camera.set_cull_mask_value(CAMERA_ID_BIT + 1 + bit, false)
+		dashboard.world_camera.set_cull_mask_value(CAMERA_ID_BIT + 1 + bit, false)
+	main_camera.cull_mask &= ~GymWorld.CEILING_LAYER
+	dashboard.world_camera.cull_mask &= ~GymWorld.CEILING_LAYER
+
+
+func _sync_mirror_cameras() -> void:
+	var sensors: Array[Camera3D] = [camera_left, camera_center, camera_right]
+	for index in mirror_cameras.size():
+		var source := sensors[index].global_transform
+		var flip := Basis.from_scale(Vector3(1, -1, 1))
+		# Reflect in y = 0, then flip the camera's own up axis to stay right-handed;
+		# the floor shader reads the image upside down to undo that.
+		var basis := flip * source.basis
+		basis.y = -basis.y
+		mirror_cameras[index].global_transform = Transform3D(basis, flip * source.origin)
+		var offset := sensors[index].frustum_offset
+		mirror_cameras[index].set_frustum(sensors[index].size, Vector2(offset.x, -offset.y), sensors[index].near, sensors[index].far)
 
 
 func build_mission_objects() -> void:
@@ -900,6 +1047,7 @@ func read_keyboard_input(delta: float) -> void:
 
 
 func emergency_stop(reason: String) -> void:
+	command_queue.clear()
 	emergency_stopped = true
 	python_override = false
 	manual_mode = false
@@ -916,6 +1064,7 @@ func emergency_stop(reason: String) -> void:
 
 
 func restart_run() -> void:
+	command_queue.clear()
 	emergency_stopped = false
 	python_override = false
 	manual_mode = true
@@ -928,9 +1077,65 @@ func restart_run() -> void:
 	status_label.add_theme_color_override("font_color", UI_ACCENT)
 
 
+## Command line: `-- --track=type1 --light=weak`.
+func _read_track_arguments() -> void:
+	for argument: String in OS.get_cmdline_user_args():
+		var value := argument.get_slice("=", 1)
+		if argument.begins_with("--track="):
+			if TRACKS.has(value):
+				track_name = value
+			else:
+				push_error("Unknown track '%s'; use one of %s." % [value, ", ".join(TRACKS.keys())])
+		elif argument.begins_with("--light="):
+			if LIGHTS.has(value):
+				light_name = value
+			else:
+				push_error("Unknown light '%s'; use one of %s." % [value, ", ".join(LIGHTS.keys())])
+
+
+func select_track(selected: String) -> void:
+	if not TRACKS.has(selected) or selected == track_name:
+		return
+	_notebook_interrupt()
+	_stop_python_process() # each track has its own controller
+	track_name = selected
+	_show_track()
+	set_light(light_name)
+	restart_run()
+	exposure_gain = 1.0
+	apply_calibration()
+	log_event("Track: %s." % TRACKS[track_name]["label"])
+
+
+func _show_track() -> void:
+	var on_mat := track_name == "type1"
+	for child: Node in $World.get_children():
+		if child == vehicle or not child is Node3D or child is Camera3D or child is Light3D:
+			continue
+		(child as Node3D).visible = (child.name == "Type1Track") == on_mat
+	dashboard.show_track(track_name, light_name)
+	_select_track_camera("Fit")
+
+
+func set_light(selected: String) -> void:
+	if not LIGHTS.has(selected):
+		return
+	light_name = selected
+	var level: float = LIGHTS[selected]["level"]
+	GymWorld.set_light(level)
+	var background: Color = TRACKS[track_name]["background"]
+	($World/WorldEnvironment as WorldEnvironment).environment.background_color = Color(background.r * level, background.g * level, background.b * level)
+	for material: ShaderMaterial in floor_materials:
+		material.set_shader_parameter("light", level)
+	dashboard.show_track(track_name, light_name)
+
+
 func start_position() -> void:
-	# Start at the center of the lower straight's D panel, inside its lane.
-	vehicle.global_position = course.to_global(course.map_to_local(Vector3i(4, 0, 5)))
+	if track_name == "type1":
+		vehicle.global_position = TYPE1_ORIGIN + Type1Track.at(Type1Track.START.x, Type1Track.START.y)
+	else:
+		# Start at the center of the lower straight's D panel, inside its lane.
+		vehicle.global_position = course.to_global(course.map_to_local(Vector3i(4, 0, 5)))
 	vehicle.rotation = Vector3(0.0, -PI * 0.5, 0.0)
 	commanded_speed_mps = 0.0
 	vehicle.velocity = Vector3.ZERO
@@ -939,6 +1144,7 @@ func start_position() -> void:
 
 
 func set_control_mode(manual: bool) -> void:
+	command_queue.clear()
 	manual_mode = manual
 	python_override = not manual
 	if manual:
@@ -961,6 +1167,9 @@ func _build_ui() -> void:
 	dashboard.action_requested.connect(_on_control_button)
 	dashboard.camera_requested.connect(_select_track_camera)
 	dashboard.world_input.connect(_handle_track_input)
+	dashboard.set_track_choices(TRACKS, LIGHTS)
+	dashboard.track_selected.connect(select_track)
+	dashboard.light_selected.connect(set_light)
 	dashboard.notebook_workspace.execute_requested.connect(_notebook_execute)
 	dashboard.notebook_workspace.interrupt_requested.connect(_notebook_interrupt)
 	dashboard.notebook_workspace.restart_requested.connect(_notebook_restart)
@@ -970,8 +1179,8 @@ func _build_ui() -> void:
 func _select_track_camera(mode: String) -> void:
 	if mode == "Fit":
 		camera_view_mode = "Orbit"
-		orbit_target = Vector3(0.45, 0.0, 0.45)
-		orbit_distance = 6.6
+		orbit_target = TRACKS[track_name]["center"]
+		orbit_distance = TRACKS[track_name]["fit_m"]
 		orbit_pitch = -1.05
 		orbit_yaw = 0.0
 	else:
@@ -1028,7 +1237,7 @@ func update_hud() -> void:
 			lidar_hits_count += 1
 	var mode_name: String = "PYTHON" if python_override else "KEYBOARD" if manual_mode else "STOPPED"
 	var bridge_status := "connected" if py_socket_state == StreamPeerTCP.STATUS_CONNECTED else "starting" if python_running else "ready"
-	dashboard.update_telemetry({"speed": commanded_speed_mps, "steering_deg": target_steering * steering_limit_deg, "time": sim_time_s, "x": vehicle.position.x, "z": vehicle.position.z, "heading": rad_to_deg(vehicle.rotation.y), "frame": frame_id, "hits": lidar_hits_count, "rays": lidar_ray_count, "connected": py_socket_state == StreamPeerTCP.STATUS_CONNECTED, "python_running": python_running, "paused": sim_paused, "stopped": emergency_stopped, "autonomous": python_override})
+	dashboard.update_telemetry({"speed": commanded_speed_mps, "steering_deg": target_steering * steering_limit_deg, "time": sim_time_s, "x": vehicle.position.x - TRACKS[track_name]["origin"].x, "z": vehicle.position.z, "heading": rad_to_deg(vehicle.rotation.y), "frame": frame_id, "hits": lidar_hits_count, "rays": lidar_ray_count, "connected": py_socket_state == StreamPeerTCP.STATUS_CONNECTED, "python_running": python_running, "paused": sim_paused, "stopped": emergency_stopped, "autonomous": python_override})
 	dashboard.event_view.text = "\n\n".join(event_log)
 	if emergency_stopped:
 		status_label.text = "Emergency stop. Reset the car to drive again."
@@ -1064,6 +1273,7 @@ func _render_sensor_bundle() -> void:
 	_sync_sensor_transforms()
 	for cam: Camera3D in sensors:
 		cam.make_current()
+	_update_lens_effects()
 	await RenderingServer.frame_post_draw
 	frame_id += 1
 	for cam: Camera3D in sensors:
@@ -1076,10 +1286,15 @@ func _render_sensor_bundle() -> void:
 				var camera_key: String = cam.name.to_lower().replace("camera", "")
 				camera_images["%s_rgb" % camera_key] = image
 				dashboard.camera_views[camera_key].texture = ImageTexture.create_from_image(image)
+	_update_auto_exposure(camera_images.get("center_rgb"))
 	var left: Image = camera_images.get("left_rgb", Image.create(CAMERA_WIDTH, CAMERA_HEIGHT_PX, false, Image.FORMAT_RGB8))
 	var right: Image = camera_images.get("right_rgb", Image.create(CAMERA_WIDTH, CAMERA_HEIGHT_PX, false, Image.FORMAT_RGB8))
-	compute_stereo_depth(left, right)
-	cast_lidar_rays()
+	if _controller_images().has("depth"):
+		compute_stereo_depth(left, right)
+	elif dashboard.depth_view.is_visible_in_tree() and frame_id - depth_frame_id >= 4:
+		compute_stereo_depth(left, right) # only being looked at
+	if frame_id % 2 == 1:
+		cast_lidar_rays()
 	sensor_frame = {
 		"frame_id": frame_id,
 		"timestamp_s": sim_time_s,
@@ -1099,6 +1314,67 @@ func _render_sensor_bundle() -> void:
 	sensor_capture_in_progress = false
 
 
+func _controller_images() -> Array:
+	var wanted := []
+	if notebook_active_cell_id >= 0:
+		wanted.append_array(notebook_images)
+	if python_running:
+		wanted.append_array(python_images)
+	return wanted
+
+
+func _raw_images(wanted: Array) -> Dictionary:
+	var raw := {}
+	for name: String in wanted:
+		var image: Image = depth_image if name == "depth" else camera_images.get(name)
+		if image == null or image.is_empty():
+			continue
+		if image.get_format() != Image.FORMAT_RGB8:
+			image = image.duplicate()
+			image.convert(Image.FORMAT_RGB8)
+		raw[name] = image.get_data()
+	return raw
+
+
+## Raw RGB in base64. PNG took longer than everything else in a simulation step together,
+## which left controllers with 5 images per simulated second instead of 20.
+func _packed_images(wanted: Array) -> Dictionary:
+	var packed := _raw_images(wanted)
+	for name: String in packed:
+		packed[name] = Marshalls.raw_to_base64(packed[name])
+	return packed
+
+
+func _update_lens_effects() -> void:
+	var yaw_rate: float = commanded_speed_mps / wheelbase_m * tan(deg_to_rad(target_steering * steering_limit_deg))
+	var noise := 0.0
+	if bool(camera_effects["noise"]):
+		noise = minf(0.014 + 0.095 * (exposure_gain - 1.0), 0.28)
+	for index in camera_lens_materials.size():
+		var lens := camera_lens_materials[index]
+		lens.set_shader_parameter("exposure_gain", exposure_gain)
+		lens.set_shader_parameter("noise_amount", noise)
+		lens.set_shader_parameter("noise_seed", float((frame_id * 7 + index * 131) % 997))
+		lens.set_shader_parameter("motion_px", absf(yaw_rate) * float(camera_effects["motion_blur_s"]) * 310.0)
+
+
+## The real camera brightens dark scenes (the tunnel turns grey and grainy) and
+## takes a moment to come back, washing out the exit.
+func _update_auto_exposure(image: Image) -> void:
+	if image == null or image.is_empty() or not bool(camera_effects["auto_exposure"]):
+		exposure_gain = 1.0
+		return
+	var small := image.duplicate() as Image
+	small.resize(32, 20, Image.INTERPOLATE_BILINEAR)
+	small.convert(Image.FORMAT_L8)
+	var total := 0
+	for value: int in small.get_data():
+		total += value
+	var mean := maxf(total / (640.0 * 255.0), 0.01)
+	var wanted := clampf(exposure_gain * 0.39 / mean, 1.0, 5.5)
+	exposure_gain = lerpf(exposure_gain, wanted, 0.2)
+
+
 func _camera_texture(camera: Camera3D) -> ViewportTexture:
 	var viewport: SubViewport = camera_output_viewports.get(camera.name, camera.get_parent())
 	return viewport.get_texture() if viewport != null else null
@@ -1109,6 +1385,7 @@ func compute_stereo_depth(left: Image, right: Image) -> void:
 	const SEARCH_DISPARITY: int = 16
 	const sample_width: int = CAMERA_WIDTH / SAMPLE_STEP
 	const sample_height: int = CAMERA_HEIGHT_PX / SAMPLE_STEP
+	depth_frame_id = frame_id
 	var left_gray_image: Image = left.duplicate()
 	var right_gray_image: Image = right.duplicate()
 	left_gray_image.convert(Image.FORMAT_L8)
@@ -1144,28 +1421,18 @@ func compute_stereo_depth(left: Image, right: Image) -> void:
 				var distance_m: float = clampf((310.70 * 0.058) / (best_disparity * SAMPLE_STEP), 0.10, 12.0)
 				small_depth[sy * sample_width + sx] = clampi(roundi(255.0 * 0.4 / distance_m), 1, 255)
 				small_validity[sy * sample_width + sx] = 255
-	var depth_bytes := PackedByteArray()
-	var valid_bytes := PackedByteArray()
-	depth_bytes.resize(CAMERA_WIDTH * CAMERA_HEIGHT_PX * 3)
-	valid_bytes.resize(CAMERA_WIDTH * CAMERA_HEIGHT_PX)
-	for y in CAMERA_HEIGHT_PX:
-		for x in CAMERA_WIDTH:
-			var sample: int = mini(sample_height - 1, y / SAMPLE_STEP) * sample_width + mini(sample_width - 1, x / SAMPLE_STEP)
-			var index: int = y * CAMERA_WIDTH + x
-			var brightness: int = small_depth[sample]
-			depth_bytes[index * 3] = brightness
-			depth_bytes[index * 3 + 1] = brightness
-			depth_bytes[index * 3 + 2] = brightness
-			valid_bytes[index] = small_validity[sample]
-	depth_image = Image.create_from_data(CAMERA_WIDTH, CAMERA_HEIGHT_PX, false, Image.FORMAT_RGB8, depth_bytes)
-	depth_validity_image = Image.create_from_data(CAMERA_WIDTH, CAMERA_HEIGHT_PX, false, Image.FORMAT_L8, valid_bytes)
+	depth_image = Image.create_from_data(sample_width, sample_height, false, Image.FORMAT_L8, small_depth)
+	depth_image.resize(CAMERA_WIDTH, CAMERA_HEIGHT_PX, Image.INTERPOLATE_NEAREST)
+	depth_image.convert(Image.FORMAT_RGB8)
+	depth_validity_image = Image.create_from_data(sample_width, sample_height, false, Image.FORMAT_L8, small_validity)
+	depth_validity_image.resize(CAMERA_WIDTH, CAMERA_HEIGHT_PX, Image.INTERPOLATE_NEAREST)
 	dashboard.depth_view.texture = ImageTexture.create_from_image(depth_image)
 	dashboard.validity_view.texture = ImageTexture.create_from_image(depth_validity_image)
 
 
 func cast_lidar_rays() -> void:
-	lidar_angles_deg.resize(lidar_ray_count)
-	lidar_ranges_mm.resize(lidar_ray_count)
+	lidar_angles_deg.clear()
+	lidar_ranges_mm.clear()
 	lidar_hits.clear()
 	var lidar: Node3D = $World/Vehicle/SensorRig/LidarSensor
 	var state: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
@@ -1181,17 +1448,16 @@ func cast_lidar_rays() -> void:
 		params.exclude = [vehicle.get_rid()]
 		params.collide_with_areas = false
 		var hit: Dictionary = state.intersect_ray(params)
-		var range_m: float = LIDAR_MAX_M
-		if not hit.is_empty():
-			var point: Vector3 = hit.position
-			var raw_distance: float = origin.distance_to(point)
-			# The scanner emits in the plane parallel to the fitted deck. The
-			# transform rotates that plane with the vehicle over the grade.
-			if raw_distance >= LIDAR_MIN_M and raw_distance <= LIDAR_MAX_M:
-				range_m = raw_distance
-				lidar_hits.append(point)
-		lidar_angles_deg[index] = angle_deg
-		lidar_ranges_mm[index] = range_m * 1000.0
+		if hit.is_empty():
+			continue
+		var point: Vector3 = hit.position
+		var range_m: float = origin.distance_to(point) + randfn(0.0, lidar_noise_m)
+		# The scanner emits in the plane parallel to the fitted deck. The
+		# transform rotates that plane with the vehicle over the grade.
+		if range_m >= LIDAR_MIN_M and range_m <= LIDAR_MAX_M:
+			lidar_hits.append(point)
+			lidar_angles_deg.append(angle_deg)
+			lidar_ranges_mm.append(range_m * 1000.0)
 
 
 func _build_lidar_visual() -> void:
@@ -1215,7 +1481,6 @@ func _center_calibration_dict() -> Dictionary:
 		"K": [[310.70, 0.0, 309.52], [0.0, 309.58, 222.31], [0.0, 0.0, 1.0]],
 		"dist": [0.084568, -0.072728, -0.000606, 0.004212, 0.0],
 		"center_camera_height_calibrated_m": CAMERA_HEIGHT_M,
-		"photo_camera_height_estimate_m": CAMERA_HEIGHT_PHOTO_ESTIMATE_M,
 		"side_intrinsics_status": "provisional copy of center; no side calibration supplied",
 		"stereo_baseline_m": 0.058,
 	}
@@ -1237,7 +1502,7 @@ func start_python_bridge() -> void:
 	if log_root.is_empty():
 		log_root = OS.get_environment("LOCALAPPDATA").path_join("JajuchaGodotSimulatorData")
 	var log_path := log_root.path_join("logs").path_join("controller.log")
-	var args: PackedStringArray = PackedStringArray([script_path, "--host", "127.0.0.1", "--port", "8765", "--log-file", log_path])
+	var args: PackedStringArray = PackedStringArray([script_path, "--host", "127.0.0.1", "--port", "8765", "--log-file", log_path, "--script", _runtime_python_script(TRACKS[track_name]["controller"])])
 	python_process_id = OS.create_process(exe, args, false)
 	if python_process_id == -1:
 		status_label.text = "Could not start Python. See README for JAJUCHA_PYTHON."
@@ -1285,7 +1550,7 @@ func _start_notebook_host() -> void:
 	if FileAccess.file_exists(notebook_port_file):
 		DirAccess.remove_absolute(notebook_port_file)
 	var host_script := _runtime_python_script("notebook_host.py")
-	var args := PackedStringArray([host_script, "--port", "0", "--port-file", notebook_port_file, "--token", notebook_token])
+	var args := PackedStringArray([host_script, "--port", "0", "--port-file", notebook_port_file, "--token=" + notebook_token])
 	notebook_process_id = OS.create_process(notebook_python_exe, args, false)
 	if notebook_process_id < 0:
 		dashboard.notebook_workspace.complete_cell(notebook_pending_cell_id, "Could not start bundled Python/IPython kernel.", false, 0)
@@ -1303,7 +1568,10 @@ func _poll_notebook() -> void:
 	if notebook_process_id <= 0:
 		return
 	if notebook_port == 0 and FileAccess.file_exists(notebook_port_file):
-		var port_document: Variant = JSON.parse_string(FileAccess.get_file_as_string(notebook_port_file))
+		var port_text := FileAccess.get_file_as_string(notebook_port_file)
+		if port_text.is_empty(): # still being written
+			return
+		var port_document: Variant = JSON.parse_string(port_text)
 		if port_document is Dictionary:
 			notebook_port = int(port_document.get("port", 0))
 		if notebook_port <= 0 or notebook_port > 65535:
@@ -1373,6 +1641,8 @@ func _handle_notebook_message(message: Dictionary) -> void:
 				stop_vehicle_safely("Notebook cell failed")
 		"safe_stop":
 			stop_vehicle_safely("Notebook cell failed or was interrupted")
+		"sensor_images":
+			notebook_images = Array(message.get("images", ["center_rgb"]))
 		"notebook_control":
 			if notebook_active_cell_id >= 0 and not emergency_stopped:
 				python_command_count += 1
@@ -1381,8 +1651,7 @@ func _handle_notebook_message(message: Dictionary) -> void:
 				var left := clampf(float(message.get("left_servo", 0.0)), -10.0, 10.0)
 				var right := clampf(float(message.get("right_servo", 0.0)), -10.0, 10.0)
 				var motor := clampf(float(message.get("motor", 0.0)), -30.0, 30.0)
-				target_steering = clampf(-(left + right) / 20.0, -1.0, 1.0)
-				speed_request_mps = clampf(motor * 0.0513, -speed_cap_mps, speed_cap_mps)
+				queue_drive_command(clampf(-(left + right) / 20.0, -1.0, 1.0), clampf(motor_speed_mps(motor), -speed_cap_mps, speed_cap_mps))
 				_record_controller_capture("commands.jsonl", {"timestamp_s": sim_time_s, "left_servo": left, "right_servo": right, "motor": motor})
 		"notebook_display":
 			var png := Marshalls.base64_to_raw(str(message.get("display_png_b64", "")))
@@ -1434,24 +1703,29 @@ func _record_controller_capture(filename: String, value: Dictionary) -> void:
 
 
 func _emit_notebook_sensor_frame(bundle: Dictionary) -> void:
-	if not notebook_connected:
+	if not notebook_connected or notebook_tcp.get_status() != StreamPeerTCP.STATUS_CONNECTED:
 		return
-	var images := {}
-	for name: String in ["left_rgb", "center_rgb", "right_rgb"]:
-		var image: Image = camera_images.get(name)
-		if image != null and not image.is_empty():
-			images[name] = Marshalls.raw_to_base64(image.save_png_to_buffer())
-	_send_notebook_message({
+	# The pixels follow the JSON text as plain bytes, in the order of "image_sizes". As base64 inside the JSON
+	# they took longer than drawing them.
+	var images := _raw_images(notebook_images if notebook_active_cell_id >= 0 else [])
+	var sizes := []
+	for name: String in images:
+		sizes.append([name, images[name].size()])
+	var head := JSON.stringify({
 		"type": "sensor_frame",
+		"token": notebook_token,
 		"frame_id": int(bundle.get("frame_id", frame_id)),
 		"timestamp_s": float(bundle.get("timestamp_s", sim_time_s)),
-		"images_png_b64": images,
-		"depth_gray_png_b64": Marshalls.raw_to_base64((depth_image if depth_image != null else Image.create(640, 400, false, Image.FORMAT_RGB8)).save_png_to_buffer()),
-		"depth_valid_png_b64": Marshalls.raw_to_base64((depth_validity_image if depth_validity_image != null else Image.create(640, 400, false, Image.FORMAT_L8)).save_png_to_buffer()),
 		"lidar_angles_deg": Array(lidar_angles_deg),
 		"lidar_ranges_mm": Array(lidar_ranges_mm),
 		"sensor_spec": bundle.get("center_calibration", {}),
+		"image_sizes": sizes,
 	})
+	var body := head.to_utf8_buffer()
+	notebook_tcp.put_data(PackedByteArray([body.size() >> 24 & 255, body.size() >> 16 & 255, body.size() >> 8 & 255, body.size() & 255]))
+	notebook_tcp.put_data(body)
+	for name: String in images:
+		notebook_tcp.put_data(images[name])
 
 
 func _notebook_interrupt() -> void:
@@ -1475,6 +1749,7 @@ func _notebook_restart() -> void:
 
 
 func stop_vehicle_safely(reason: String) -> void:
+	command_queue.clear()
 	speed_request_mps = 0.0
 	commanded_speed_mps = move_toward(commanded_speed_mps, 0.0, braking_mps2 * 0.1)
 	target_steering = 0.0
@@ -1563,6 +1838,9 @@ func apply_python_command(command: Dictionary) -> void:
 			dashboard.python_output.texture = ImageTexture.create_from_image(display_image)
 			python_display_count += 1
 		return
+	if command.get("type", "") == "sensor_images":
+		python_images = Array(command.get("images", ["center_rgb"]))
+		return
 	if command.get("stop", false):
 		emergency_stop("Python requested emergency stop")
 		return
@@ -1576,25 +1854,17 @@ func apply_python_command(command: Dictionary) -> void:
 	var motor: float = clampf(command["motor"], -30.0, 30.0)
 	# The supplied Jajucha controller uses negative servo values for a left
 	# turn. Convert that actuator convention to positive Godot yaw on left turns.
-	target_steering = clampf(-(left + right) / 20.0, -1.0, 1.0)
-	speed_request_mps = clampf(motor * 0.0513, -speed_cap_mps, speed_cap_mps)
+	queue_drive_command(clampf(-(left + right) / 20.0, -1.0, 1.0), clampf(motor_speed_mps(motor), -speed_cap_mps, speed_cap_mps))
 
 
 func _emit_python_packet(bundle: Dictionary) -> void:
 	if not python_running or py_socket_state != StreamPeerTCP.STATUS_CONNECTED:
 		return
-	var images := {}
-	for name: String in ["left_rgb", "center_rgb", "right_rgb"]:
-		var image: Image = camera_images.get(name)
-		if image != null and not image.is_empty():
-			images[name] = Marshalls.raw_to_base64(image.save_png_to_buffer())
 	var payload: Dictionary = {
 		"type": "sensor_frame",
 		"frame_id": int(bundle["frame_id"]),
 		"timestamp_s": bundle["timestamp_s"],
-		"images_png_b64": images,
-		"depth_gray_png_b64": Marshalls.raw_to_base64((depth_image if depth_image != null else Image.create(640,400,false,Image.FORMAT_RGB8)).save_png_to_buffer()),
-		"depth_valid_png_b64": Marshalls.raw_to_base64((depth_validity_image if depth_validity_image != null else Image.create(640,400,false,Image.FORMAT_L8)).save_png_to_buffer()),
+		"images_rgb8_b64": _packed_images(python_images),
 		"lidar_angles_deg": Array(lidar_angles_deg),
 		"lidar_ranges_mm": Array(lidar_ranges_mm),
 		"sensor_spec": bundle.get("center_calibration", {}),
@@ -1613,7 +1883,19 @@ func _decode_network_u32(buffer: PackedByteArray) -> int:
 	return (int(buffer[0]) << 24) | (int(buffer[1]) << 16) | (int(buffer[2]) << 8) | int(buffer[3])
 
 
+func _stop_python_process() -> void:
+	if python_process_id > 0 and OS.is_process_running(python_process_id):
+		OS.kill(python_process_id)
+	python_process_id = -1
+	python_running = false
+	py_tcp.disconnect_from_host()
+	py_socket_state = StreamPeerTCP.STATUS_NONE
+	py_read_buffer.clear()
+	py_expected_packet_size = -1
+
+
 func python_failed(reason: String) -> void:
+	command_queue.clear()
 	python_running = false
 	py_socket_state = StreamPeerTCP.STATUS_NONE
 	py_tcp.disconnect_from_host()
@@ -1648,7 +1930,7 @@ func track_forward_slope(direction: Vector3) -> float:
 
 
 func track_surface_height(x: float, z: float) -> float:
-	if absf(z - 2.70) > 0.46:
+	if not hill_enabled or absf(z - 2.70) > 0.46:
 		return 0.0
 	if x >= 0.9 and x < 1.8:
 		return PANEL_THICKNESS_M + 0.1 * (x - 0.9) / 0.9
@@ -1675,8 +1957,8 @@ func _update_orbit_camera() -> void:
 	elif camera_view_mode == "Top":
 		main_camera.projection = Camera3D.PROJECTION_ORTHOGONAL
 		main_camera.keep_aspect = Camera3D.KEEP_WIDTH
-		main_camera.size = 11.5
-		main_camera.global_position = Vector3(0.45, 12, 0.45)
+		main_camera.size = TRACKS[track_name]["top_m"]
+		main_camera.global_position = TRACKS[track_name]["center"] + Vector3(0, 12, 0)
 		main_camera.rotation_degrees = Vector3(-90, 0, 0)
 	else:
 		var look := Basis(Vector3.UP, orbit_yaw) * Basis(Vector3.RIGHT, orbit_pitch)

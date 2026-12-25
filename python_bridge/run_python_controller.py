@@ -24,6 +24,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from jchm import grid_front
+
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_SCRIPT = ROOT / "python_bridge" / "user_supplied_controller.py"
@@ -112,6 +114,7 @@ class GodotBridge:
         self.sock: socket.socket | None = None
         self.send_lock = threading.Lock()
         self.last_model_frame_id = -1
+        self.wanted_images = ["center_rgb"]
         self.images: dict[tuple[int, str], np.ndarray] = {}
         self.depths: dict[int, np.ndarray] = {}
         self.lidar: dict[int, tuple[np.ndarray, np.ndarray]] = {}
@@ -162,21 +165,15 @@ class GodotBridge:
                 message = recv_packet(self.sock)
                 if message.get("type") == "sensor_frame":
                     frame_id = int(message.get("frame_id", -1))
-                    for name, encoded in message.get("images_png_b64", {}).items():
-                        png = base64.b64decode(encoded)
+                    for name, encoded in message.get("images_rgb8_b64", {}).items():
+                        image = np.frombuffer(base64.b64decode(encoded), dtype=np.uint8).reshape(400, 640, 3)[:, :, ::-1].copy()
+                        source = name.removesuffix("_rgb")
                         if self.capture_dir:
-                            (self.capture_dir / "frames" / f"{frame_id:06d}_{name.removesuffix('_rgb')}.png").write_bytes(png)
-                        data = np.frombuffer(png, dtype=np.uint8)
-                        image = cv2.imdecode(data, cv2.IMREAD_COLOR)
-                        if image is None or image.shape[:2] != (400, 640):
-                            raise ValueError(f"Bad {name} frame shape: {None if image is None else image.shape}")
-                        self.images[(frame_id, name.removesuffix("_rgb"))] = image
-                    depth_encoded = message.get("depth_gray_png_b64")
-                    if depth_encoded:
-                        data = np.frombuffer(__import__("base64").b64decode(depth_encoded), dtype=np.uint8)
-                        image = cv2.imdecode(data, cv2.IMREAD_COLOR)
-                        if image is not None:
+                            cv2.imwrite(str(self.capture_dir / "frames" / f"{frame_id:06d}_{source}.png"), image)
+                        if source == "depth":
                             self.depths[frame_id] = image
+                        else:
+                            self.images[(frame_id, source)] = image
                     angles = np.asarray(message.get("lidar_angles_deg", []), dtype=np.float32)
                     ranges = np.asarray(message.get("lidar_ranges_mm", []), dtype=np.float32)
                     self.lidar[frame_id] = angles, ranges
@@ -195,6 +192,12 @@ class GodotBridge:
             print(f"Sensor reader stopped: {type(error).__name__}: {error}", flush=True)
             self.clock.fail(error)
             self.send_emergency_stop()
+
+    def want_image(self, name: str) -> None:
+        """Ask the simulator for an image it is not sending yet."""
+        if name not in self.wanted_images:
+            self.wanted_images.append(name)
+            self.send_command({"type": "sensor_images", "images": self.wanted_images})
 
     def _trim_frames(self, frame_id: int) -> None:
         earliest = frame_id - 4
@@ -291,15 +294,29 @@ class CameraAPI:
             return self.get_depth()
         if source == "lidar":
             return self.bridge._facade.lidar.render()
-        frame = self.bridge.clock.next_frame(after=self.bridge.last_model_frame_id)
-        frame_id = int(frame["frame_id"])
+        if source not in ("left", "center", "right"):
+            return None
+        self.bridge.want_image(source + "_rgb")
+        frame_id = self.bridge.last_model_frame_id
+        for _ in range(40):                       # the first frames after asking may not have it yet
+            frame_id = int(self.bridge.clock.next_frame(after=frame_id)["frame_id"])
+            image = self.bridge.images.get((frame_id, source))
+            if image is not None:
+                break
         self.bridge.last_model_frame_id = frame_id
-        image = self.bridge.images.get((frame_id, source))
         return None if image is None else image.copy()
 
     def get_depth(self) -> np.ndarray:
+        self.bridge.want_image("depth")
         frame = self._current()
+        for _ in range(40):
+            if int(frame["frame_id"]) in self.bridge.depths:
+                break
+            frame = self.bridge.clock.next_frame(after=int(frame["frame_id"]))
         return self.bridge.depths.get(int(frame["frame_id"]), np.zeros((400, 640, 3), dtype=np.uint8)).copy()
+
+    def gridFront(self, image, *args, **options):
+        return grid_front(image, *args, **options)
 
     def show_image(self, image, source="center", quality=80) -> None:
         array = np.asarray(image)
@@ -373,6 +390,7 @@ class JchmFacade:
         self.module.camera = self.camera
         self.module.lidar = self.lidar
         self.module.control = self.control
+        self.module.sim_time = bridge.clock             # how a script can tell the simulator from the car
 
 
 def main(argv: list[str] | None = None) -> None:

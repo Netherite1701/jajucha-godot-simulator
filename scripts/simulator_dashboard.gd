@@ -4,6 +4,8 @@ extends Control
 signal action_requested(action: String)
 signal camera_requested(mode: String)
 signal world_input(event: InputEvent)
+signal track_selected(track: String)
+signal light_selected(light: String)
 
 const BACKGROUND := Color("101820")
 const SURFACE := Color("192630")
@@ -28,6 +30,9 @@ var tabs: TabContainer
 var event_view: RichTextLabel
 var controls: Dictionary = {}
 var view_buttons: Dictionary = {}
+var track_select: OptionButton
+var light_select: OptionButton
+var lights_button: Button
 var camera_strip: HBoxContainer
 var sidebar: TabContainer
 var mode_label: Label
@@ -151,7 +156,7 @@ func _build_toolbar(parent: VBoxContainer) -> void:
 	var row := _hbox(8)
 	var panel := _panel(row, false, 8)
 	parent.add_child(panel)
-	for entry in [["Python", "Run controller", "Start the supplied autonomous controller."], ["Keyboard", "Manual drive", "Drive with WASD or arrow keys."], ["Pause", "Pause", "Pause or resume simulation."], ["Step", "Step", "Advance one physics tick while paused."], ["Reset", "Reset car", "Return to the start. Clears emergency stop."]]:
+	for entry in [["Python", "Run controller", "Start the controller of the chosen track."], ["Keyboard", "Manual drive", "Drive with WASD or arrow keys."], ["Pause", "Pause", "Pause or resume simulation."], ["Step", "Step", "Advance one physics tick while paused."], ["Reset", "Reset car", "Return to the start. Clears emergency stop."]]:
 		var button := _button(entry[1], entry[0] == "Python")
 		button.tooltip_text = entry[2]
 		button.pressed.connect(func(): action_requested.emit(entry[0]))
@@ -173,9 +178,10 @@ func _build_track(parent: VBoxContainer) -> void:
 	parent.add_child(card)
 	var heading := _hbox(8)
 	content.add_child(heading)
-	var title := _label("Track view", 15)
-	title.add_theme_font_override("font", strong_font)
-	heading.add_child(title)
+	track_select = _choice("Choose the track. The car returns to the start.", track_selected)
+	heading.add_child(track_select)
+	light_select = _choice("Room light. Weak light is darker, so the cameras get grainier.", light_selected)
+	heading.add_child(light_select)
 	_spacer(heading)
 	for mode in ["Orbit", "Follow", "Top", "Fit"]:
 		var button := _button(mode)
@@ -261,7 +267,7 @@ func _build_overview(parent: VBoxContainer) -> void:
 	lidar_view.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	lidar_view.set_script(load("res://scripts/lidar_display.gd"))
 	lidar_card.add_child(lidar_view)
-	sensor_summary = _label("409 rays · 3 cameras", 11, MUTED)
+	sensor_summary = _label("507 rays · 3 cameras", 11, MUTED)
 	lidar_card.add_child(sensor_summary)
 	var activity := _vbox(8)
 	parent.add_child(_panel(activity))
@@ -326,6 +332,7 @@ func _build_setup(parent: VBoxContainer) -> void:
 	var lights := _button("Run starting lights")
 	lights.tooltip_text = "Run the competition's four-stage light sequence."
 	lights.pressed.connect(func(): action_requested.emit("Lights"))
+	lights_button = lights
 	guide.add_child(lights)
 	var updates := _button("Check for updates")
 	updates.tooltip_text = "Ask the Jajucha launcher to check its stable GitHub release feed."
@@ -382,7 +389,26 @@ func sync_world_camera(source: Camera3D) -> void:
 	world_camera.near = source.near
 	world_camera.far = source.far
 	world_camera.keep_aspect = source.keep_aspect
-	world_camera.size = maxf(source.size, 6.0 * world_viewport.size.x / maxf(world_viewport.size.y, 1)) if source.projection == Camera3D.PROJECTION_ORTHOGONAL else source.size
+	world_camera.size = maxf(source.size, source.size * 0.522 * world_viewport.size.x / maxf(world_viewport.size.y, 1)) if source.projection == Camera3D.PROJECTION_ORTHOGONAL else source.size
+
+
+## Entries are {id: {"label": text}}; the id is what the signals carry.
+func set_track_choices(tracks: Dictionary, lights: Dictionary) -> void:
+	for pair: Array in [[track_select, tracks], [light_select, lights]]:
+		var select: OptionButton = pair[0]
+		select.clear()
+		for id: String in pair[1]:
+			select.add_item(pair[1][id]["label"])
+			select.set_item_metadata(-1, id)
+
+
+func show_track(track: String, light: String) -> void:
+	for pair: Array in [[track_select, track], [light_select, light]]:
+		var select: OptionButton = pair[0]
+		for index in select.item_count:
+			if select.get_item_metadata(index) == pair[1]:
+				select.select(index)
+	lights_button.disabled = track != "gym"
 
 
 func select_camera(selected: String) -> void:
@@ -461,6 +487,20 @@ func _button(caption: String, primary: bool = false, danger: bool = false) -> Bu
 	button.add_theme_stylebox_override("pressed", _button_style(true, danger))
 	button.add_theme_stylebox_override("disabled", _style(SURFACE.darkened(0.15), BORDER.darkened(0.15), 8, 10))
 	return button
+
+
+func _choice(hint: String, chosen: Signal) -> OptionButton:
+	var select := OptionButton.new()
+	select.tooltip_text = hint
+	select.focus_mode = Control.FOCUS_NONE
+	select.custom_minimum_size.y = 28
+	select.add_theme_font_size_override("font_size", 12)
+	select.add_theme_color_override("font_color", TEXT)
+	select.add_theme_stylebox_override("normal", _button_style(false, false))
+	select.add_theme_stylebox_override("hover", _button_style(false, false, true))
+	select.add_theme_stylebox_override("pressed", _button_style(true, false))
+	select.item_selected.connect(func(index: int): chosen.emit(select.get_item_metadata(index)))
+	return select
 
 
 func _button_style(selected: bool, danger: bool, hovered: bool = false) -> StyleBoxFlat:

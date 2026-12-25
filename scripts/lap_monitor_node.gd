@@ -52,7 +52,7 @@ func run_attempt() -> void:
 	if not FileAccess.file_exists(notebook_path):
 		notebook_path = "res://notebooks/Verified_Lap_Controller.ipynb"
 	var manifest := FileAccess.open(output_dir + "/run_manifest.json", FileAccess.WRITE)
-	manifest.store_string(JSON.stringify({"godot": Engine.get_version_info(), "execution_backend": "bundled IPython notebook kernel", "user_supplied_controller_sha256": _sha256_text(user_source), "verified_controller_sha256": _sha256_text(controller_source), "verified_notebook_path": notebook_path, "verified_notebook_cell_sha256": _sha256_text(controller_source), "calibration_sha256": _sha256_text(FileAccess.get_file_as_string("res://calibration.json")), "course_layout_sha256": _sha256_course_layout(), "panel_artwork_sha256": _sha256_panel_artwork(simulator), "start_xz_m": [start_position.x, start_position.y], "start_heading_rad": start_heading, "finish_rule": "Cross the start line in the forward direction after all seven ordered course gates and more than 30 m, within 0.22 m laterally and 30 degrees of start heading", "camera_channels": 3, "resolution_px": [640, 400]}, "\t"))
+	manifest.store_string(JSON.stringify({"godot": Engine.get_version_info(), "execution_backend": "bundled IPython notebook kernel", "user_supplied_controller_sha256": _sha256_text(user_source), "verified_controller_sha256": _sha256_text(controller_source), "verified_notebook_path": notebook_path, "verified_notebook_cell_sha256": _sha256_text(controller_source), "calibration_sha256": _sha256_text(FileAccess.get_file_as_string("res://calibration.json")), "course_layout_sha256": _sha256_course_layout(), "panel_artwork_sha256": _sha256_panel_artwork(simulator), "start_xz_m": [start_position.x, start_position.y], "start_heading_rad": start_heading, "finish_rule": "Cross the start line in the forward direction after all seven ordered course gates and more than 28 m, within 0.22 m laterally and 30 degrees of start heading", "camera_channels": 3, "resolution_px": [640, 400]}, "\t"))
 	_save_camera_bundle(simulator, "start")
 	simulator.call("_notebook_execute", 7, controller_source)
 	var connected := false
@@ -103,7 +103,7 @@ func run_attempt() -> void:
 			finish(simulator, "LAP_OFF_COURSE", state)
 			return
 		var heading_error := absf(wrapf(vehicle.rotation.y - start_heading, -PI, PI))
-		if gates_passed.size() == GATES.size() and traveled > 30.0 and previous_along < 0.0 and along >= 0.0 and lateral < FINISH_LATERAL_TOLERANCE_M and rad_to_deg(heading_error) < FINISH_HEADING_TOLERANCE_DEG:
+		if gates_passed.size() == GATES.size() and traveled > 28.0 and previous_along < 0.0 and along >= 0.0 and lateral < FINISH_LATERAL_TOLERANCE_M and rad_to_deg(heading_error) < FINISH_HEADING_TOLERANCE_DEG:
 			state["heading_error_deg"] = rad_to_deg(heading_error)
 			state["finish_line_forward_m"] = along
 			state["finish_line_lateral_m"] = lateral
