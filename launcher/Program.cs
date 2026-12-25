@@ -49,7 +49,7 @@ internal static class Program
         var executable = Path.Combine(AppContext.BaseDirectory, SimulatorExe);
         if (!File.Exists(executable))
         {
-            MessageBox.Show($"The simulator files are missing:\n{executable}\n\nRepair the application from Windows Settings → Apps.", "Jajucha Simulator", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show($"시뮬레이터 파일이 없습니다:\n{executable}\n\nWindows 설정 → 앱에서 응용 프로그램을 복구하세요.", "Jajucha Simulator", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 2;
         }
         _updates = new UpdateManager(new GithubSource(Repository, accessToken: null, prerelease: false));
@@ -74,7 +74,7 @@ internal static class Program
         var executable = Path.Combine(appDirectory, SimulatorExe);
         if (!File.Exists(executable))
         {
-            Console.Error.WriteLine($"Simulator executable not found: {executable}");
+            Console.Error.WriteLine($"시뮬레이터 실행 파일을 찾을 수 없음: {executable}");
             return 2;
         }
         var start = new ProcessStartInfo(executable) { WorkingDirectory = appDirectory, UseShellExecute = false };
@@ -113,7 +113,7 @@ internal static class Program
         }
         catch (Exception error)
         {
-            MessageBox.Show(error.Message, "Could not start Jajucha Simulator", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(error.Message, "Jajucha Simulator를 시작할 수 없음", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return null;
         }
     }
@@ -130,7 +130,7 @@ internal static class Program
         }
         catch
         {
-            MessageBox.Show("The simulator update service is not running. Start Jajucha Simulator and try again.", "Jajucha Simulator", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show("시뮬레이터 업데이트 서비스가 실행 중이 아닙니다. Jajucha Simulator를 시작하고 다시 시도하세요.", "Jajucha Simulator", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return 1;
         }
     }
@@ -170,7 +170,7 @@ internal static class Program
                 var note = update.TargetFullRelease.NotesMarkdown;
                 var choice = await ShowUpdatePromptAsync(update.TargetFullRelease.Version.ToString(), note);
                 if (!choice) continue;
-                await _updates.DownloadUpdatesAsync(update, value => SetTrayText($"Downloading update: {value}%"), cancellation);
+                await _updates.DownloadUpdatesAsync(update, value => SetTrayText($"업데이트 다운로드 중: {value}%"), cancellation);
                 if (_simulator is { HasExited: false } app)
                 {
                     app.CloseMainWindow();
@@ -190,8 +190,8 @@ internal static class Program
             catch (OperationCanceledException) { return; }
             catch (Exception error)
             {
-                SetTrayText("Update check failed · simulator is still available");
-                Debug.WriteLine($"Jajucha update check: {error}");
+                SetTrayText("업데이트 확인 실패 · 시뮬레이터는 계속 사용할 수 있습니다");
+                Debug.WriteLine($"Jajucha 업데이트 확인: {error}");
             }
         }
     }
@@ -200,21 +200,21 @@ internal static class Program
     {
         return OnUiAsync(() =>
         {
-            using var form = new Form { Text = "Jajucha update available", Width = 520, Height = 380, StartPosition = FormStartPosition.CenterScreen, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, TopMost = true };
-            var text = new TextBox { Multiline = true, ReadOnly = true, WordWrap = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, Text = $"Version {version} is ready.\r\n\r\n{(string.IsNullOrWhiteSpace(notes) ? "No release notes were provided." : notes)}\r\n\r\nThe simulator will save recovery data, stop the vehicle, and restart after the update." };
+            using var form = new Form { Text = "Jajucha 업데이트 사용 가능", Width = 520, Height = 380, StartPosition = FormStartPosition.CenterScreen, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, TopMost = true };
+            var text = new TextBox { Multiline = true, ReadOnly = true, WordWrap = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, Text = $"버전 {version}이(가) 준비되었습니다.\r\n\r\n{(string.IsNullOrWhiteSpace(notes) ? "릴리스 노트가 없습니다." : notes)}\r\n\r\n시뮬레이터가 복구 데이터를 저장하고 차량을 정지한 뒤 업데이트 후 다시 시작합니다." };
             var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 48, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(8) };
-            var later = new Button { Text = "Later", DialogResult = DialogResult.No, Width = 100 };
-            var update = new Button { Text = "Update and restart", DialogResult = DialogResult.Yes, Width = 150 };
+            var later = new Button { Text = "나중에", DialogResult = DialogResult.No, Width = 100 };
+            var update = new Button { Text = "업데이트 및 다시 시작", DialogResult = DialogResult.Yes, Width = 150 };
             buttons.Controls.Add(later); buttons.Controls.Add(update);
             form.Controls.Add(text); form.Controls.Add(buttons); form.AcceptButton = update; form.CancelButton = later;
-            form.Shown += (_, _) => SetTrayText($"Update {version} available");
+            form.Shown += (_, _) => SetTrayText($"업데이트 {version} 사용 가능");
             return form.ShowDialog() == DialogResult.Yes;
         });
     }
 
     private static Task<bool> ShowClosePromptAsync()
     {
-        return OnUiAsync(() => MessageBox.Show("The simulator is still closing. Close it now to install the update? Any unsaved notebook changes are kept in recovery data.", "Jajucha update", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes);
+        return OnUiAsync(() => MessageBox.Show("시뮬레이터가 아직 종료 중입니다. 업데이트를 설치하려면 지금 닫을까요? 저장되지 않은 노트북 변경 사항은 복구 데이터에 보관됩니다.", "Jajucha 업데이트", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes);
     }
 
     private static void SetTrayText(string message)
@@ -250,10 +250,10 @@ internal static class Program
         public ApplicationContextForm()
         {
             var menu = new ContextMenuStrip();
-            menu.Items.Add("Check for updates", null, (_, _) => Checks.Writer.TryWrite(true));
-            menu.Items.Add("Exit simulator and updater", null, (_, _) => _simulator?.CloseMainWindow());
+            menu.Items.Add("업데이트 확인", null, (_, _) => Checks.Writer.TryWrite(true));
+            menu.Items.Add("시뮬레이터 및 업데이터 종료", null, (_, _) => _simulator?.CloseMainWindow());
             Tray = new NotifyIcon { Icon = SystemIcons.Application, Text = "Jajucha Simulator", ContextMenuStrip = menu, Visible = true };
-            Tray.DoubleClick += (_, _) => SetTrayText("Jajucha Simulator is running");
+            Tray.DoubleClick += (_, _) => SetTrayText("Jajucha Simulator가 실행 중입니다");
             _exitTimer = new System.Windows.Forms.Timer { Interval = 500 };
             _exitTimer.Tick += (_, _) => { if (_simulator is { HasExited: true }) ExitThread(); };
             _exitTimer.Start();

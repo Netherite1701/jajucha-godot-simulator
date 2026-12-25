@@ -5,6 +5,7 @@ const Type1Track := preload("res://scripts/type1_track.gd")
 
 # Both tracks are always built, 100 m apart; only the selected one is drawn.
 const TYPE1_ORIGIN := Vector3(100.0, 0.0, 0.0)
+const APP_VERSION := "0.2.0"
 const TRACKS := {
 	"gym": {"label": "Competition gym", "controller": "user_supplied_controller.py", "origin": Vector3.ZERO, "center": Vector3(0.45, 0.0, 0.45), "fit_m": 6.6, "top_m": 11.5, "background": Color8(150, 148, 150)},
 	"type1": {"label": "TYPE-1 mat", "controller": "jepa_driver.py", "origin": TYPE1_ORIGIN, "center": TYPE1_ORIGIN, "fit_m": 2.7, "top_m": 4.4, "background": Type1Track.SURROUNDINGS},
@@ -145,6 +146,11 @@ var notebook_pending_cell_id := -1
 var notebook_restart_pending := false
 var notebook_restart_timer := 0.0
 
+func _enter_tree() -> void:
+	# Runs before the HUD dashboard's _ready(), so its tr() calls already see the locale.
+	_load_language()
+
+
 func _ready() -> void:
 	add_to_group("simulator_root")
 	_load_world_options()
@@ -169,7 +175,7 @@ func _ready() -> void:
 	_render_sensor_bundle()
 	update_hud()
 	log_event("Competition assembly loaded: 41 panels, 900 x 900 x 3 mm each.")
-	status_label.text = "Ready. Run the controller or choose Manual drive."
+	status_label.text = tr("Ready. Run the controller or choose Manual drive.")
 	if OS.get_cmdline_user_args().has("--self-test-lap"):
 		call_deferred("_start_packaged_lap_monitor")
 	elif OS.get_cmdline_user_args().has("--self-test-controls"):
@@ -178,6 +184,47 @@ func _ready() -> void:
 		call_deferred("_start_packaged_notebook_smoke")
 	elif OS.get_cmdline_user_args().has("--self-test"):
 		call_deferred("_write_packaged_self_test")
+	else:
+		_start_agent_server()
+
+
+## Korean unless started with `-- --lang=en`. Source strings are English and double as the keys.
+func _load_language() -> void:
+	var locale := "ko"
+	for argument: String in OS.get_cmdline_user_args():
+		if argument == "--lang=en" or argument.begins_with("--self-test"):  # self-tests read English
+			locale = "en"
+	if DisplayServer.get_name() == "headless": # so do the headless tests
+		locale = "en"
+	var messages: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://assets/i18n/ko.json"))
+	if messages is Dictionary:
+		var korean := Translation.new()
+		korean.locale = "ko"
+		for source: String in messages:
+			korean.add_message(source, str(messages[source]))
+		TranslationServer.add_translation(korean)
+	TranslationServer.set_locale(locale)
+
+
+## Command line: `-- --agent-port=N`, `-- --no-agent`, `-- --paused`.
+func _start_agent_server() -> void:
+	var port := 0
+	for argument: String in OS.get_cmdline_user_args():
+		if argument == "--no-agent":
+			return
+		if argument.begins_with("--agent-port="):
+			port = int(argument.get_slice("=", 1))
+		if argument == "--paused":
+			sim_paused = true
+	if DisplayServer.get_name() == "headless":
+		return
+	var data_root := OS.get_environment("JAJUCHA_DATA_DIR")
+	if data_root.is_empty():
+		data_root = OS.get_environment("LOCALAPPDATA").path_join("JajuchaGodotSimulatorData")
+	var agent: Node = (load("res://scripts/agent_server.gd") as Script).new()
+	agent.name = "AgentServer"
+	add_child(agent)
+	agent.call("start_for", self, port, data_root)
 
 
 func _start_packaged_lap_monitor() -> void:
@@ -232,7 +279,7 @@ func _write_packaged_self_test() -> void:
 		data_root = OS.get_environment("LOCALAPPDATA").path_join("JajuchaGodotSimulatorData")
 	var evidence_dir := data_root.path_join("evidence")
 	DirAccess.make_dir_recursive_absolute(evidence_dir)
-	var report := {"version": "0.1.0", "passed": passed, "checks": checks, "godot": Engine.get_version_info(), "written_at": Time.get_datetime_string_from_system(true, true)}
+	var report := {"version": APP_VERSION, "passed": passed, "checks": checks, "godot": Engine.get_version_info(), "written_at": Time.get_datetime_string_from_system(true, true)}
 	var report_path := evidence_dir.path_join("self-test.json")
 	var temporary_path := report_path + ".tmp"
 	var file := FileAccess.open(temporary_path, FileAccess.WRITE)
@@ -289,7 +336,7 @@ func _physics_process(delta: float) -> void:
 			if collision.get_normal().dot(Vector3.UP) < cos(deg_to_rad(35.0)):
 				var collider := collision.get_collider() as Node
 				var collider_name: String = str(collider.get_path()) if collider != null else "unknown collider"
-				emergency_stop("Chassis collision with %s at %s (normal %s)" % [collider_name, collision.get_position(), collision.get_normal()])
+				emergency_stop(tr("Chassis collision with %s at %s (normal %s)") % [collider_name, collision.get_position(), collision.get_normal()])
 				break
 	sim_time_s += delta
 	sensor_timer += delta
@@ -544,7 +591,7 @@ func initialize_course() -> void:
 	if inventory_differences.is_empty():
 		log_event("Assembly inventory matches the 41-panel manual.")
 	else:
-		log_event("Assembly inventory conflict: %s." % ", ".join(inventory_differences))
+		log_event(tr("Assembly inventory conflict: %s.") % ", ".join(inventory_differences))
 
 
 func _build_vehicle() -> void:
@@ -740,28 +787,28 @@ func apply_calibration() -> void:
 func _calibration_summary(config: Dictionary, distortion: Array) -> String:
 	var rig: Dictionary = config.get("rig", {})
 	var optical_height_m: float = _calibration_value(rig, "camera_height_calibrated_m", CAMERA_HEIGHT_M)
-	var track_text := "TRACK\n" + \
-		"900 x 900 x 3 mm panels · 11 x 6\n" + \
-		"9.9 x 5.4 m full layout (manual)\n\n" + \
-		"TUNNEL\n" + \
-		"Curved U, %.0f mm wide, %.0f mm walls\n\n" % [GymWorld.TUNNEL_HALF_WIDTH_M * 2000.0, GymWorld.TUNNEL_HEIGHT_M * 1000.0]
+	var track_text := tr("TRACK\n") + \
+		tr("900 x 900 x 3 mm panels · 11 x 6\n") + \
+		tr("9.9 x 5.4 m full layout (manual)\n\n") + \
+		tr("TUNNEL\n") + \
+		tr("Curved U, %.0f mm wide, %.0f mm walls\n\n") % [GymWorld.TUNNEL_HALF_WIDTH_M * 2000.0, GymWorld.TUNNEL_HEIGHT_M * 1000.0]
 	if track_name == "type1":
-		track_text = "TRACK\n" + \
-			"TYPE-1 mat, %.2f x %.2f m\n" % [Type1Track.MAT_SIZE.x, Type1Track.MAT_SIZE.y] + \
-			"Lane %.0f mm between line centres\n" % [Type1Track.LANE_WIDTH_M * 1000.0] + \
-			"Measured from a photo, about 1-2 %\n\n"
+		track_text = tr("TRACK\n") + \
+			tr("TYPE-1 mat, %.2f x %.2f m\n") % [Type1Track.MAT_SIZE.x, Type1Track.MAT_SIZE.y] + \
+			tr("Lane %.0f mm between line centres\n") % [Type1Track.LANE_WIDTH_M * 1000.0] + \
+			tr("Measured from a photo, about 1-2 %\n\n")
 	return track_text + \
-		"VEHICLE\n" + \
-		"Width 177.6 mm · tire width 27 mm\n" + \
-		"Wheelbase %.0f mm (unconfirmed)\n\n" % [wheelbase_m * 1000.0] + \
-		"SENSORS\n" + \
-		"3 cameras · 640 x 400 px\n" + \
-		"Stereo baseline 58 mm (derived)\n" + \
-		"Height %.1f mm calibrated\n" % [optical_height_m * 1000.0] + \
-		"LiDAR: 0.71 deg steps · 0.05–12 m\n" + \
-		"Scan height 75 mm (provisional)\n\n" + \
-		"Steering limit: %.0f deg (car manual)\n" % [steering_limit_deg] + \
-		"Hardware steering and speed remain unverified."
+		tr("VEHICLE\n") + \
+		tr("Width 177.6 mm · tire width 27 mm\n") + \
+		tr("Wheelbase %.0f mm (unconfirmed)\n\n") % [wheelbase_m * 1000.0] + \
+		tr("SENSORS\n") + \
+		tr("3 cameras · 640 x 400 px\n") + \
+		tr("Stereo baseline 58 mm (derived)\n") + \
+		tr("Height %.1f mm calibrated\n") % [optical_height_m * 1000.0] + \
+		tr("LiDAR: 0.71 deg steps · 0.05–12 m\n") + \
+		tr("Scan height 75 mm (provisional)\n\n") + \
+		tr("Steering limit: %.0f deg (car manual)\n") % [steering_limit_deg] + \
+		tr("Hardware steering and speed remain unverified.")
 
 
 func _calibration_value(register: Dictionary, key: String, fallback: float) -> float:
@@ -1058,9 +1105,9 @@ func emergency_stop(reason: String) -> void:
 		vehicle.velocity = Vector3.ZERO
 	collision_flash = 0.45
 	if status_label != null:
-		status_label.text = "EMERGENCY STOP | %s | press F to restart" % reason.to_upper()
+		status_label.text = tr("EMERGENCY STOP | %s | press F to restart") % tr(reason).to_upper()
 		status_label.add_theme_color_override("font_color", UI_DANGER)
-	log_event("Emergency stop: %s" % reason)
+	log_event(tr("Emergency stop: %s") % tr(reason))
 
 
 func restart_run() -> void:
@@ -1073,7 +1120,7 @@ func restart_run() -> void:
 	commanded_speed_mps = 0.0
 	vehicle.velocity = Vector3.ZERO
 	start_position()
-	status_label.text = "Keyboard drive  |  WASD / arrows move  |  Space stops"
+	status_label.text = tr("Keyboard drive  |  WASD / arrows move  |  Space stops")
 	status_label.add_theme_color_override("font_color", UI_ACCENT)
 
 
@@ -1104,7 +1151,7 @@ func select_track(selected: String) -> void:
 	restart_run()
 	exposure_gain = 1.0
 	apply_calibration()
-	log_event("Track: %s." % TRACKS[track_name]["label"])
+	log_event(tr("Track: %s.") % tr(TRACKS[track_name]["label"]))
 
 
 func _show_track() -> void:
@@ -1152,11 +1199,11 @@ func set_control_mode(manual: bool) -> void:
 		stop_reason = ""
 		speed_request_mps = 0.0
 		target_steering = 0.0
-		status_label.text = "Keyboard drive  |  WASD / arrows move  |  Space stops"
+		status_label.text = tr("Keyboard drive  |  WASD / arrows move  |  Space stops")
 	else:
 		speed_request_mps = 0.0
 		target_steering = 0.0
-		status_label.text = "Starting controller. Waiting for camera frames…"
+		status_label.text = tr("Starting controller. Waiting for camera frames…")
 	if status_label != null:
 		status_label.add_theme_color_override("font_color", UI_ACCENT)
 	update_hud()
@@ -1202,7 +1249,7 @@ func _on_control_button(caption: String) -> void:
 			restart_run()
 		"Pause":
 			sim_paused = not sim_paused
-			status_label.text = "SIMULATION PAUSED" if sim_paused else "SIMULATION RUNNING"
+			status_label.text = tr("SIMULATION PAUSED") if sim_paused else tr("SIMULATION RUNNING")
 		"Step":
 			sim_paused = true
 			step_once = true
@@ -1214,10 +1261,10 @@ func _on_control_button(caption: String) -> void:
 func _request_update_check() -> void:
 	var launcher := OS.get_environment("JAJUCHA_LAUNCHER")
 	if launcher.is_empty() or not FileAccess.file_exists(launcher):
-		dashboard.status_label.text = "Update checks are available from the installed launcher tray icon."
+		dashboard.status_label.text = tr("Update checks are available from the installed launcher tray icon.")
 		return
 	var error := OS.create_process(launcher, PackedStringArray(["--check-updates"]), false)
-	dashboard.status_label.text = "Could not contact update service." if error < 0 else "Checking stable GitHub releases…"
+	dashboard.status_label.text = tr("Could not contact update service.") if error < 0 else tr("Checking stable GitHub releases…")
 
 
 func _runtime_python_script(filename: String) -> String:
@@ -1240,17 +1287,17 @@ func update_hud() -> void:
 	dashboard.update_telemetry({"speed": commanded_speed_mps, "steering_deg": target_steering * steering_limit_deg, "time": sim_time_s, "x": vehicle.position.x - TRACKS[track_name]["origin"].x, "z": vehicle.position.z, "heading": rad_to_deg(vehicle.rotation.y), "frame": frame_id, "hits": lidar_hits_count, "rays": lidar_ray_count, "connected": py_socket_state == StreamPeerTCP.STATUS_CONNECTED, "python_running": python_running, "paused": sim_paused, "stopped": emergency_stopped, "autonomous": python_override})
 	dashboard.event_view.text = "\n\n".join(event_log)
 	if emergency_stopped:
-		status_label.text = "Emergency stop. Reset the car to drive again."
+		status_label.text = tr("Emergency stop. Reset the car to drive again.")
 	elif sim_paused:
-		status_label.text = "Paused. Resume to drive, or Step through one physics tick."
+		status_label.text = tr("Paused. Resume to drive, or Step through one physics tick.")
 	elif python_override and not python_running:
-		status_label.text = "Python controller stopped  |  E-Stop remains latched"
+		status_label.text = tr("Python controller stopped  |  E-Stop remains latched")
 	elif python_override and py_socket_state != StreamPeerTCP.STATUS_CONNECTED:
-		status_label.text = "Starting controller. Waiting for camera frames…"
+		status_label.text = tr("Starting controller. Waiting for camera frames…")
 	elif python_override:
-		status_label.text = "Controller driving. Space stops the car."
+		status_label.text = tr("Controller driving. Space stops the car.")
 	elif manual_mode and not emergency_stopped:
-		status_label.text = "Manual drive. Use WASD or the arrow keys."
+		status_label.text = tr("Manual drive. Use WASD or the arrow keys.")
 	if emergency_stopped:
 		status_label.add_theme_color_override("font_color", UI_DANGER)
 	elif collision_flash > 0.0:
@@ -1505,22 +1552,22 @@ func start_python_bridge() -> void:
 	var args: PackedStringArray = PackedStringArray([script_path, "--host", "127.0.0.1", "--port", "8765", "--log-file", log_path, "--script", _runtime_python_script(TRACKS[track_name]["controller"])])
 	python_process_id = OS.create_process(exe, args, false)
 	if python_process_id == -1:
-		status_label.text = "Could not start Python. See README for JAJUCHA_PYTHON."
+		status_label.text = tr("Could not start Python. See README for JAJUCHA_PYTHON.")
 		log_event("Python startup failed; set JAJUCHA_PYTHON to a Python 3.12 executable.")
 		return
 	py_tcp = StreamPeerTCP.new()
 	py_socket_state = StreamPeerTCP.STATUS_NONE
 	python_running = true
 	set_control_mode(false)
-	status_label.text = "Starting controller…"
+	status_label.text = tr("Starting controller…")
 
 
 func _notebook_execute(cell_id: int, code: String) -> void:
 	if emergency_stopped:
-		status_label.text = "Reset the car before running notebook code."
+		status_label.text = tr("Reset the car before running notebook code.")
 		return
 	if python_running and python_override:
-		status_label.text = "Stop the supplied controller before using notebook code."
+		status_label.text = tr("Stop the supplied controller before using notebook code.")
 		return
 	if not notebook_connected:
 		notebook_pending_code = code
@@ -1534,7 +1581,7 @@ func _notebook_execute(cell_id: int, code: String) -> void:
 
 func _start_notebook_host() -> void:
 	if notebook_process_id > 0 and OS.is_process_running(notebook_process_id):
-		status_label.text = "Notebook kernel is starting…"
+		status_label.text = tr("Notebook kernel is starting…")
 		return
 	notebook_python_exe = OS.get_environment("JAJUCHA_PYTHON")
 	if notebook_python_exe.is_empty():
@@ -1553,10 +1600,10 @@ func _start_notebook_host() -> void:
 	var args := PackedStringArray([host_script, "--port", "0", "--port-file", notebook_port_file, "--token=" + notebook_token])
 	notebook_process_id = OS.create_process(notebook_python_exe, args, false)
 	if notebook_process_id < 0:
-		dashboard.notebook_workspace.complete_cell(notebook_pending_cell_id, "Could not start bundled Python/IPython kernel.", false, 0)
+		dashboard.notebook_workspace.complete_cell(notebook_pending_cell_id, tr("Could not start bundled Python/IPython kernel."), false, 0)
 		notebook_pending_cell_id = -1
 		return
-	status_label.text = "Starting isolated notebook kernel…"
+	status_label.text = tr("Starting isolated notebook kernel…")
 
 
 func _poll_notebook() -> void:
@@ -1760,7 +1807,8 @@ func stop_vehicle_safely(reason: String) -> void:
 
 func _show_notebook_input(request_id: int, prompt: String, password: bool) -> void:
 	var dialog := AcceptDialog.new()
-	dialog.title = "Notebook input"
+	dialog.title = tr("Notebook input")
+	dialog.get_ok_button().text = tr("OK")
 	var row := HBoxContainer.new()
 	var caption := Label.new()
 	caption.text = prompt
@@ -1787,7 +1835,7 @@ func _poll_python() -> void:
 		py_tcp.poll()
 		py_socket_state = py_tcp.get_status()
 		if py_socket_state == StreamPeerTCP.STATUS_CONNECTED:
-			status_label.text = "Controller connected. Camera feeds are live."
+			status_label.text = tr("Controller connected. Camera feeds are live.")
 	if python_running and py_socket_state == StreamPeerTCP.STATUS_CONNECTED:
 		_receive_python_packets()
 
@@ -1906,8 +1954,8 @@ func python_failed(reason: String) -> void:
 	target_steering = 0.0
 	python_override = false
 	manual_mode = true
-	status_label.text = "Python stopped safely | %s | manual mode" % reason
-	log_event("Python stopped safely: %s" % reason)
+	status_label.text = tr("Python stopped safely | %s | manual mode") % tr(reason)
+	log_event(tr("Python stopped safely: %s") % tr(reason))
 
 
 func build_lidar_samples(count: int) -> void:
@@ -2025,6 +2073,7 @@ func board_mesh_material(mesh: MeshInstance3D, color: Color) -> void:
 
 
 func log_event(message: String) -> void:
+	message = tr(message)
 	event_log.push_front("%05.2fs  %s" % [sim_time_s, message])
 	if event_log.size() > 8:
 		event_log.resize(8)

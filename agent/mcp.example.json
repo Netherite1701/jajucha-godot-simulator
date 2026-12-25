@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "jajucha": {
+      "command": "C:\\Users\\YOU\\AppData\\Local\\Netherite1701.JajuchaGodotSimulator\\current\\python\\python.exe",
+      "args": ["C:\\Users\\YOU\\AppData\\Local\\Netherite1701.JajuchaGodotSimulator\\current\\agent\\jajucha.py", "mcp"]
+    }
+  }
+}

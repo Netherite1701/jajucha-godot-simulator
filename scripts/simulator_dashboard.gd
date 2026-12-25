@@ -53,7 +53,7 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var ui_theme := Theme.new()
 	var body_font := SystemFont.new()
-	body_font.font_names = PackedStringArray(["Segoe UI", "Inter", "Arial"])
+	body_font.font_names = PackedStringArray(["Segoe UI", "Malgun Gothic", "Inter", "Arial"])
 	strong_font = SystemFont.new()
 	strong_font.font_names = body_font.font_names
 	strong_font.font_weight = 600
@@ -98,12 +98,12 @@ func _ready() -> void:
 	workspace_tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	workspace.add_child(workspace_tabs)
 	var drive_page := _vbox(12)
-	drive_page.name = "Drive"
+	drive_page.name = tr("Drive")
 	workspace_tabs.add_child(drive_page)
 	_build_track(drive_page)
 	_build_camera_strip(drive_page)
 	var code_page := VBoxContainer.new()
-	code_page.name = "Code"
+	code_page.name = tr("Code")
 	code_page.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	workspace_tabs.add_child(code_page)
 	notebook_workspace = Control.new()
@@ -158,13 +158,13 @@ func _build_toolbar(parent: VBoxContainer) -> void:
 	parent.add_child(panel)
 	for entry in [["Python", "Run controller", "Start the controller of the chosen track."], ["Keyboard", "Manual drive", "Drive with WASD or arrow keys."], ["Pause", "Pause", "Pause or resume simulation."], ["Step", "Step", "Advance one physics tick while paused."], ["Reset", "Reset car", "Return to the start. Clears emergency stop."]]:
 		var button := _button(entry[1], entry[0] == "Python")
-		button.tooltip_text = entry[2]
+		button.tooltip_text = tr(entry[2])
 		button.pressed.connect(func(): action_requested.emit(entry[0]))
 		controls[entry[0]] = button
 		row.add_child(button)
 	_spacer(row)
 	var stop := _button("Emergency stop", false, true)
-	stop.tooltip_text = "Stop the car immediately. Shortcut: Space."
+	stop.tooltip_text = tr("Stop the car immediately. Shortcut: Space.")
 	stop.pressed.connect(func(): action_requested.emit("E-Stop"))
 	controls["E-Stop"] = stop
 	row.add_child(stop)
@@ -196,7 +196,7 @@ func _build_track(parent: VBoxContainer) -> void:
 	world_surface.custom_minimum_size.y = 180
 	world_surface.stretch = true
 	world_surface.mouse_filter = Control.MOUSE_FILTER_STOP
-	world_surface.tooltip_text = "Right-drag to orbit. Scroll to zoom. Fit restores the full track."
+	world_surface.tooltip_text = tr("Right-drag to orbit. Scroll to zoom. Fit restores the full track.")
 	world_surface.gui_input.connect(func(event: InputEvent): world_input.emit(event))
 	content.add_child(world_surface)
 	world_viewport = SubViewport.new()
@@ -228,7 +228,7 @@ func _build_camera_strip(parent: VBoxContainer) -> void:
 		_spacer(row)
 		row.add_child(_label("CONTROLLER INPUT" if entry[0] == "center" else "640 x 400", 10, MUTED))
 		var view := _image()
-		view.tooltip_text = entry[1] + " camera. Full sensor resolution: 640 x 400."
+		view.tooltip_text = tr("%s camera. Full sensor resolution: 640 x 400.") % tr(entry[1])
 		content.add_child(view)
 		camera_views[entry[0]] = view
 
@@ -330,12 +330,12 @@ func _build_setup(parent: VBoxContainer) -> void:
 		row.add_child(key)
 		row.add_child(_label(entry[1], 12, MUTED))
 	var lights := _button("Run starting lights")
-	lights.tooltip_text = "Run the competition's four-stage light sequence."
+	lights.tooltip_text = tr("Run the competition's four-stage light sequence.")
 	lights.pressed.connect(func(): action_requested.emit("Lights"))
 	lights_button = lights
 	guide.add_child(lights)
 	var updates := _button("Check for updates")
-	updates.tooltip_text = "Ask the Jajucha launcher to check its stable GitHub release feed."
+	updates.tooltip_text = tr("Ask the Jajucha launcher to check its stable GitHub release feed.")
 	updates.pressed.connect(func(): action_requested.emit("CheckUpdates"))
 	guide.add_child(updates)
 	guide.add_child(_label("Automatic checks run every six hours. Updates install only after you choose Update and restart.", 11, MUTED, true))
@@ -364,19 +364,19 @@ func update_telemetry(state: Dictionary) -> void:
 	steering_value.text = "%+.1f°" % state.steering_deg
 	var seconds := int(state.time)
 	time_value.text = "%02d:%02d" % [seconds / 60, seconds % 60]
-	telemetry_label.text = "Position  %.2f, %.2f m\nHeading  %+.1f°  ·  Frame %d" % [state.x, state.z, state.heading, state.frame]
-	bridge_value.text = "Controller connected" if state.connected else "Controller starting…" if state.python_running else "Controller ready"
+	telemetry_label.text = tr("Position  %.2f, %.2f m\nHeading  %+.1f°  ·  Frame %d") % [state.x, state.z, state.heading, state.frame]
+	bridge_value.text = tr("Controller connected") if state.connected else tr("Controller starting…") if state.python_running else tr("Controller ready")
 	bridge_value.add_theme_color_override("font_color", ACCENT if state.connected else MUTED)
-	sensor_summary.text = "%d / %d LiDAR returns  ·  3 cameras" % [state.hits, state.rays]
+	sensor_summary.text = tr("%d / %d LiDAR returns  ·  3 cameras") % [state.hits, state.rays]
 	var mode := "STOPPED" if state.stopped else "PAUSED" if state.paused else "AUTONOMOUS" if state.autonomous else "MANUAL"
-	mode_label.text = mode
+	mode_label.text = tr(mode)
 	var color := DANGER if state.stopped else Color("e1c28c") if state.paused else ACCENT if state.autonomous else BLUE
 	mode_label.add_theme_color_override("font_color", color)
 	mode_panel.add_theme_stylebox_override("panel", _style(SURFACE, color.darkened(0.55), 10, 10))
-	controls.Pause.text = "Resume" if state.paused else "Pause"
+	controls.Pause.text = tr("Resume") if state.paused else tr("Pause")
 	controls.Step.disabled = not state.paused
 	controls.Python.disabled = state.stopped or (state.python_running and state.autonomous)
-	controls.Python.text = "Controller running" if state.connected and state.autonomous else "Starting controller…" if state.python_running and state.autonomous else "Run controller"
+	controls.Python.text = tr("Controller running") if state.connected and state.autonomous else tr("Starting controller…") if state.python_running and state.autonomous else tr("Run controller")
 	controls.Keyboard.disabled = state.stopped
 	controls.Keyboard.add_theme_stylebox_override("normal", _style(Color("273c4d"), Color("526f88"), 8, 10) if not state.autonomous and not state.stopped else _button_style(false, false))
 	python_placeholder.visible = python_output.texture == null
@@ -398,7 +398,7 @@ func set_track_choices(tracks: Dictionary, lights: Dictionary) -> void:
 		var select: OptionButton = pair[0]
 		select.clear()
 		for id: String in pair[1]:
-			select.add_item(pair[1][id]["label"])
+			select.add_item(tr(pair[1][id]["label"]))
 			select.set_item_metadata(-1, id)
 
 
@@ -426,7 +426,7 @@ func _layout_sizes() -> void:
 
 func _tab(title: String) -> VBoxContainer:
 	var scroll := ScrollContainer.new()
-	scroll.name = title
+	scroll.name = tr(title)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	sidebar.add_child(scroll)
 	var content := _vbox(12)
@@ -453,7 +453,7 @@ func _heading(text: String) -> Label:
 
 func _label(text: String, font_size: int = 14, color: Color = TEXT, wrap: bool = false) -> Label:
 	var label := Label.new()
-	label.text = text
+	label.text = tr(text)
 	label.add_theme_font_size_override("font_size", font_size)
 	label.add_theme_color_override("font_color", color)
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if wrap else TextServer.AUTOWRAP_OFF
@@ -475,7 +475,7 @@ func _image() -> TextureRect:
 
 func _button(caption: String, primary: bool = false, danger: bool = false) -> Button:
 	var button := Button.new()
-	button.text = caption
+	button.text = tr(caption)
 	button.focus_mode = Control.FOCUS_NONE
 	button.custom_minimum_size.y = 36
 	button.add_theme_font_size_override("font_size", 14)
@@ -491,7 +491,7 @@ func _button(caption: String, primary: bool = false, danger: bool = false) -> Bu
 
 func _choice(hint: String, chosen: Signal) -> OptionButton:
 	var select := OptionButton.new()
-	select.tooltip_text = hint
+	select.tooltip_text = tr(hint)
 	select.focus_mode = Control.FOCUS_NONE
 	select.custom_minimum_size.y = 28
 	select.add_theme_font_size_override("font_size", 12)

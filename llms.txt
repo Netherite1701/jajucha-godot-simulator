@@ -1,0 +1,8 @@
+# Jajucha 대회 시뮬레이터
+
+> Jajucha 자율주행 자동차(카메라 3대, LiDAR)의 Windows 시뮬레이터로, 명령줄, MCP 서버, Python API를 제공합니다.
+
+- [에이전트 가이드](AGENTS.md): 여기서 시작하세요
+- [에이전트 API](docs/AGENT_API.md): 로컬 프로토콜
+- [설치](docs/INSTALLATION.md)
+- [차량 및 트랙 정보](docs/manual/README.md)

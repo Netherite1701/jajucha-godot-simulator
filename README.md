@@ -1,64 +1,75 @@
-# Jajucha Competition Simulator
+# Jajucha 대회 시뮬레이터
 
-[Download the latest Windows installer](https://github.com/Netherite1701/jajucha-godot-simulator/releases/latest/download/JajuchaGodotSimulator-win-x64-Setup.exe)
+[최신 Windows 설치 프로그램 다운로드](https://github.com/Netherite1701/jajucha-godot-simulator/releases/latest/download/JajuchaGodotSimulator-win-x64-Setup.exe)
 
-Godot 4.7.2 simulator for Windows 10/11 x64. It models the 2026 track construction manual's 41-cell GridMap and full-size 900 × 900 mm panel textures, each with 3 mm foamboard thickness. The track remains editable in `scenes/course_assembly.tscn` through the reusable mesh library.
+Windows 10/11 x64용 Godot 4.7.2 시뮬레이터입니다. 2026 트랙 제작 설명서의 41셀 GridMap과 전체 크기 900 × 900 mm 패널 텍스처(각각 3 mm 폼보드 두께)를 모델링합니다. 트랙은 재사용 가능한 메시 라이브러리를 통해 `scenes/course_assembly.tscn`에서 계속 편집할 수 있습니다.
 
-## Install
+## 설치
 
-The Windows package bundles the simulator, a private Python 3.12.15 runtime, and the locked notebook dependencies. It does not need Godot or Python on `PATH`. The first release is unsigned, so Windows may display an unknown publisher warning. See [the installation guide](docs/INSTALLATION.md).
+PowerShell에서 (관리자 권한 없이, 다른 것 불필요):
 
-The app includes **Drive** and **Code** workspaces. Notebook cells run only when you select Run; opening a notebook never runs its code. The kernel runs in a separate IPython process. Example notebooks are in `notebooks/`.
+```powershell
+irm https://github.com/Netherite1701/jajucha-godot-simulator/releases/latest/download/install.ps1 | iex
+```
 
-Save notebooks under `Documents\JajuchaSimulator\Notebooks`. Recovery data, settings, logs, and recordings are stored under `%LOCALAPPDATA%\JajuchaGodotSimulatorData`, outside the update folder.
+또는 위 링크에서 설치 프로그램을 실행하세요.
 
-For diagnostics, run `JajuchaGodotSimulator.exe --self-test` from PowerShell to write `evidence\self-test.json`. Run `--self-test-lap` to open the renderer-backed lap monitor; it writes the lap result and sensor recordings under the same `evidence\laps` folder. The lap check needs the normal Godot renderer because the controller reads live camera images.
+## 코딩 에이전트용
 
-## Source development
+시뮬레이터는 셸(`jajucha start`, `see`, `drive`, `run driver.py`) 또는 MCP
+(`jajucha mcp`)로 주행할 수 있습니다. 에이전트는 [AGENTS.md](AGENTS.md)를 참조하세요. 프로토콜은 [docs/AGENT_API.md](docs/AGENT_API.md)에 있습니다.
 
-Open this folder in Godot 4.7.2 or run `launch_godot.ps1`. The toolbar's **Run controller** launches the supplied camera-only controller through a loopback `jchm` shim. Development can set `JAJUCHA_PYTHON` to a Python 3.12 executable. Installed builds use the bundled interpreter. The original pasted controller source is preserved locally as `python_bridge/user_supplied_original.txt` and is excluded from public export.
+Windows 패키지는 시뮬레이터, 전용 Python 3.12.15 런타임, 잠긴 노트북 종속성을 함께 묶습니다. `PATH`에 Godot나 Python이 필요하지 않습니다. 릴리스는 서명되지 않았으므로 Windows가 알 수 없는 게시자 경고를 표시할 수 있습니다. [설치 가이드](docs/INSTALLATION.md)를 참조하세요.
 
-The notebook's `jchm.camera` gives BGR `uint8` images at 640 × 400; `jchm.lidar` returns degree and millimetre arrays; `jchm.control.set_motor` uses the existing controller's servo and motor convention. F8 triggers a global emergency stop. Space stops while the Drive workspace is active.
+앱에는 **주행**(Drive) 및 **코드**(Code) 작업공간이 포함됩니다. 노트북 셀은 실행(Run)을 선택할 때만 실행되며, 노트북을 열어도 코드가 실행되지 않습니다. 커널은 별도의 IPython 프로세스에서 실행됩니다. 예제 노트북은 `notebooks/`에 있습니다.
 
-## Track and calibration
+노트북은 `Documents\JajuchaSimulator\Notebooks`에 저장하세요. 복구 데이터, 설정, 로그, 녹화는 업데이트 폴더 바깥의 `%LOCALAPPDATA%\JajuchaGodotSimulatorData`에 저장됩니다.
 
-See [calibration.json](calibration.json) for the machine-readable register and [implementation notes](docs/IMPLEMENTATION_NOTES.md) for sources and limits. Dimensions are in metres. The track layout follows the manual's illustrated assembly; the layout matches the manual's 41-panel inventory, and provisional vehicle dimensions are documented. A second track, the TYPE-1 practice mat, can be chosen above the track view together with strong or weak light; **Run controller** starts the driver that belongs to the chosen track. Side camera extrinsics are not physically calibrated. Stereo depth is a simulator estimate, not a measurement of actual distance.
+진단을 위해 PowerShell에서 `JajuchaGodotSimulator.exe --self-test`를 실행하면 `evidence\self-test.json`을 작성합니다. `--self-test-lap`을 실행하면 렌더러 기반 랩 모니터가 열리며, 랩 결과와 센서 녹화를 같은 `evidence\laps` 폴더에 작성합니다. 랩 검사는 컨트롤러가 실시간 카메라 이미지를 읽기 때문에 일반 Godot 렌더러가 필요합니다.
 
-## Developer checks
+## 소스 개발
 
-Run the structural dimension check:
+이 폴더를 Godot 4.7.2에서 열거나 `launch_godot.ps1`을 실행하세요. 도구 모음의 **컨트롤러 실행**은 루프백 `jchm` 심(shim)을 통해 제공된 카메라 전용 컨트롤러를 시작합니다. 개발 시 `JAJUCHA_PYTHON`을 Python 3.12 실행 파일로 설정할 수 있습니다. 설치된 빌드는 번들 인터프리터를 사용합니다. 원본 붙여넣기 컨트롤러 소스는 `python_bridge/user_supplied_original.txt`로 로컬에 보존되며 공개 내보내기에서 제외됩니다.
+
+노트북의 `jchm.camera`는 640 × 400의 BGR `uint8` 이미지를 제공하고, `jchm.lidar`는 도(degree)와 밀리미터 배열을 반환하며, `jchm.control.set_motor`는 기존 컨트롤러의 서보 및 모터 규약을 사용합니다. F8은 전역 비상 정지를 트리거합니다. Drive 작업공간이 활성화된 동안 Space가 정지합니다.
+
+## 트랙 및 보정
+
+기계 판독 가능한 레지스터는 [calibration.json](calibration.json), 출처와 한계는 [구현 노트](docs/IMPLEMENTATION_NOTES.md)를 참조하세요. 치수는 미터 단위입니다. 트랙 배치는 설명서의 그림 조립을 따르며, 배치는 설명서의 41패널 재고와 일치하고 잠정 차량 치수가 문서화되어 있습니다. 두 번째 트랙인 TYPE-1 연습 매트는 트랙 보기 위에서 강한/약한 조명과 함께 선택할 수 있으며, **컨트롤러 실행**이 선택된 트랙에 해당하는 드라이버를 시작합니다. 측면 카메라 외부 파라미터는 물리적으로 보정되지 않았습니다. 스테레오 깊이는 실제 거리 측정이 아니라 시뮬레이터 추정치입니다.
+
+## 개발자 검사
+
+구조 치수 검사를 실행합니다:
 
 ```powershell
 & 'C:\dev\Godot_Installations\4.7.2-stable\Godot_v4.7.2-stable_win64_console.exe' --headless --path . --script res://tests/smoke_test.gd
 ```
 
-Run notebook host tests with loopback access:
+루프백 접근으로 노트북 호스트 테스트를 실행합니다:
 
 ```powershell
 python tests\notebook_host_smoke.py -v
+python tests\agent_smoke.py      # 창을 엽니다; JAJUCHA_GODOT 설정 필요
 ```
 
-For a full camera-recorded circuit, run:
+카메라로 기록된 전체 회로는 다음을 실행합니다:
 
 ```powershell
 & 'C:\dev\Godot_Installations\4.7.2-stable\Godot_v4.7.2-stable_win64_console.exe' --path . --script res://scripts/run_lap_monitor.gd
 ```
 
-The lap monitor requires all seven ordered checkpoints, more than 30 m of travel, and a forward start-line crossing within 22 cm and 30 degrees. It records sensor images and machine-readable evidence in `.cache/`, which is excluded from distribution.
+랩 모니터는 7개의 순서 있는 체크포인트 모두, 30 m 이상의 주행, 그리고 22 cm·30도 이내의 전방 출발선 통과를 요구합니다. 센서 이미지와 기계 판독 가능한 증거를 `.cache/`에 기록하며, 이는 배포에서 제외됩니다.
 
-## Project layout
+## 프로젝트 구조
 
-- `scenes/main.tscn`: simulation, sensors, dashboard.
-- `scenes/course_assembly.tscn`: editor-visible 41-tile GridMap.
-- `scripts/notebook_workspace.gd`: in-app notebook cells and `.ipynb` files.
-- `python_bridge/notebook_host.py`: authenticated session host and IPython manager.
-- `python_bridge/jchm.py`: notebook-facing camera, LiDAR and control API.
-- `python_bridge/run_python_controller.py`: legacy source-development controller bridge.
-- `launcher/`: self-contained .NET updater shell using Velopack.
-- `requirements.in` / `requirements.lock`: pinned dependency input and hashes.
-- `notebooks/`: quick-start and verified-lap notebook examples.
+- `scenes/main.tscn`: 시뮬레이션, 센서, 대시보드.
+- `scenes/course_assembly.tscn`: 에디터에 표시되는 41타일 GridMap.
+- `scripts/notebook_workspace.gd`: 앱 내 노트북 셀과 `.ipynb` 파일.
+- `python_bridge/notebook_host.py`: 인증된 세션 호스트 및 IPython 관리자.
+- `python_bridge/jchm.py`: 노트북용 카메라, LiDAR 및 제어 API.
+- `python_bridge/run_python_controller.py`: 레거시 소스 개발 컨트롤러 브리지.
+- `launcher/`: Velopack을 사용하는 자체 포함 .NET 업데이터 셸.
+- `requirements.in` / `requirements.lock`: 고정된 종속성 입력 및 해시.
+- `notebooks/`: 빠른 시작 및 검증된 랩 노트북 예제.
 
-See [verification and release gates](docs/RELEASE_GATES.md) before creating a public release. Third-party artwork and dependencies are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-
-
-
+공개 릴리스를 만들기 전에 [검증 및 릴리스 게이트](docs/RELEASE_GATES.md)를 참조하세요. 타사 아트워크 및 종속성은 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)에 나열되어 있습니다.

@@ -32,10 +32,10 @@ def save(name: str, cells: list[dict]) -> None:
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     save("Getting_Started.ipynb", [
-        markdown("# Jajucha Simulator API\n\nThis local notebook controls the simulator only. It does not connect to a physical car. Cells run only when you choose **Run cell** or **Run all**.\n"),
-        markdown("## Read a camera image\n\nEach camera image is a 640 × 400 BGR NumPy array. This first call waits for a fresh simulator frame.\n"),
+        markdown("# Jajucha Simulator API\n\n이 로컬 노트북은 시뮬레이터만 제어합니다. 실제 차량에는 연결되지 않습니다. 셀은 **셀 실행** 또는 **전체 실행**을 선택할 때만 실행됩니다.\n"),
+        markdown("## 카메라 이미지 읽기\n\n각 카메라 이미지는 640 × 400 BGR NumPy 배열입니다. 이 첫 호출은 새로운 시뮬레이터 프레임을 기다립니다.\n"),
         code("from jchm import camera\nimport cv2\n\nimage = camera.get_image('center')\nprint(image.shape, image.dtype)\ncamera.show_image(image)\n"),
-        markdown("## LiDAR and motor units\n\nLiDAR angles are degrees, ranges are millimetres. The motor API uses the same controller convention as the supplied Jajucha script. Start at low speed and keep Emergency stop (F8) available.\n"),
+        markdown("## LiDAR 및 모터 단위\n\nLiDAR 각도는 도(degree)이고 거리는 밀리미터입니다. 모터 API는 제공된 Jajucha 스크립트와 동일한 컨트롤러 규약을 사용합니다. 낮은 속도로 시작하고 비상 정지(F8)를 사용할 수 있게 유지하세요.\n"),
         code("from jchm import lidar, control\n\nangles_deg, ranges_mm = lidar.get_lidar()\nprint(len(angles_deg), 'rays')\nlidar.show_lidar(angles_deg, ranges_mm)\n\n# Example low-speed command: left servo, right servo, motor\n# control.set_motor(0, 0, 2)\n"),
     ])
     controller_path = ROOT / "python_bridge" / "user_supplied_controller.py"
@@ -43,11 +43,11 @@ def main() -> None:
     verified_controller_path = ROOT / "python_bridge" / "verified_lap_controller.py"
     verified_controller = verified_controller_path.read_text(encoding="utf-8")
     save("User_Supplied_Controller.ipynb", [
-        markdown("# User Supplied Controller\n\nThis notebook contains the supplied controller without edits. It is a continuous driving loop and may not complete the simulator's full track. Run only when ready; stop with **Stop** or **F8 Emergency stop**.\n"),
+        markdown("# 사용자 제공 컨트롤러\n\n이 노트북에는 수정 없이 제공된 컨트롤러가 포함되어 있습니다. 연속 주행 루프이며 시뮬레이터의 전체 트랙을 완주하지 못할 수 있습니다. 준비되었을 때만 실행하고 **중지** 또는 **F8 비상 정지**로 정지하세요.\n"),
         code(controller),
     ])
     save("Verified_Lap_Controller.ipynb", [
-        markdown("# Supplied Lap Controller Sample\n\nThis notebook is a separate copy of the user-supplied controller. The simulator is ready, but this controller is not certified to complete the full track. Run it as an editable example only; stop it with **Stop** or global **F8 Emergency stop**.\n"),
+        markdown("# 제공된 랩 컨트롤러 샘플\n\n이 노트북은 사용자 제공 컨트롤러의 별도 복사본입니다. 시뮬레이터는 준비되어 있지만, 이 컨트롤러는 전체 트랙 완주가 인증되지 않았습니다. 편집 가능한 예시로만 실행하고 **중지** 또는 전역 **F8 비상 정지**로 정지하세요.\n"),
         code(verified_controller),
     ])
 

@@ -1,5 +1,5 @@
 {
-  "release_version": "0.1.0",
+  "release_version": "0.2.0",
   "target": "win-x64",
   "godot_version": "4.7.2-stable",
   "godot_export_templates_sha256": "F298490B8D44D934BE425A5A65A51BF15F422428B229A06A6E11D9FFEA248011",

@@ -47,7 +47,7 @@ func _ready() -> void:
 	_add_button(toolbar, "Restart kernel", func(): restart_requested.emit())
 	_add_button(toolbar, "Clear outputs", _clear_outputs)
 	status_label = Label.new()
-	status_label.text = "Notebook ready · code runs only when you press Run"
+	status_label.text = tr("Notebook ready · code runs only when you press Run")
 	status_label.add_theme_color_override("font_color", MUTED)
 	root.add_child(status_label)
 	scroll = ScrollContainer.new()
@@ -59,11 +59,14 @@ func _ready() -> void:
 	cell_list.add_theme_constant_override("separation", 10)
 	scroll.add_child(cell_list)
 	_add_cell("code", "# Jajucha simulator notebook\n# Example: print(1 + 1)\n")
+	# The starter cell is not the user's work: closing right away must not offer to "recover" it.
+	dirty = false
+	_show_workspace_status("Notebook ready · code runs only when you press Run")
 	_offer_recovery()
 
 
 func _show_workspace_status(message: String) -> void:
-	status_label.text = message
+	status_label.text = tr(message)
 	status_label.add_theme_color_override("font_color", MUTED)
 
 
@@ -78,7 +81,7 @@ func _process(delta: float) -> void:
 
 func _add_button(parent: Control, caption: String, callback: Callable) -> void:
 	var button := Button.new()
-	button.text = caption
+	button.text = tr(caption)
 	button.custom_minimum_size.y = 32
 	button.focus_mode = Control.FOCUS_NONE
 	button.pressed.connect(callback)
@@ -97,32 +100,32 @@ func _add_cell(kind: String, source: String, insert_after: int = -1) -> int:
 	var header := HBoxContainer.new()
 	body.add_child(header)
 	var title := Label.new()
-	title.text = ("PYTHON" if kind == "code" else "MARKDOWN") + "  ·  Cell %02d" % cell_id
+	title.text = tr("PYTHON" if kind == "code" else "MARKDOWN") + tr("  ·  Cell %02d") % cell_id
 	title.add_theme_color_override("font_color", ACCENT)
 	header.add_child(title)
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(spacer)
 	var run := Button.new()
-	run.text = "Run"
+	run.text = tr("Run")
 	run.pressed.connect(func(): _run_cell(cell_id))
 	header.add_child(run)
 	var up := Button.new()
 	up.text = "↑"
-	up.tooltip_text = "Move cell up"
+	up.tooltip_text = tr("Move cell up")
 	up.pressed.connect(func(): _move_cell(cell_id, -1))
 	header.add_child(up)
 	var down := Button.new()
 	down.text = "↓"
-	down.tooltip_text = "Move cell down"
+	down.tooltip_text = tr("Move cell down")
 	down.pressed.connect(func(): _move_cell(cell_id, 1))
 	header.add_child(down)
 	var duplicate := Button.new()
-	duplicate.text = "Duplicate"
+	duplicate.text = tr("Duplicate")
 	duplicate.pressed.connect(func(): _duplicate_cell(cell_id))
 	header.add_child(duplicate)
 	var remove := Button.new()
-	remove.text = "Delete"
+	remove.text = tr("Delete")
 	remove.pressed.connect(func(): _delete_cell(cell_id))
 	header.add_child(remove)
 	var editor: Control
@@ -212,7 +215,7 @@ func _run_cell(cell_id: int) -> void:
 	if code.text.strip_edges().is_empty():
 		return
 	_clear_cell_output(index)
-	status_label.text = "Running cell %d…" % cell_id
+	status_label.text = tr("Running cell %d…") % cell_id
 	execute_requested.emit(cell_id, code.text)
 
 
@@ -222,7 +225,7 @@ func complete_cell(cell_id: int, output: String, success: bool, execution_count:
 		var view := cells[index].output as RichTextLabel
 		view.text = output
 		cells[index].execution_count = execution_count
-	status_label.text = "Cell %d complete" % cell_id if success else "Cell %d failed" % cell_id
+	status_label.text = tr("Cell %d complete") % cell_id if success else tr("Cell %d failed") % cell_id
 	status_label.add_theme_color_override("font_color", ACCENT if success else Color("e3aaa3"))
 	if run_all_active:
 		if not success:
@@ -293,7 +296,7 @@ func _run_all() -> void:
 func _run_next_queued() -> void:
 	if run_all_queue.is_empty():
 		run_all_active = false
-		status_label.text = "Run all complete"
+		status_label.text = tr("Run all complete")
 		return
 	var next_id: int = run_all_queue.pop_front()
 	_run_cell(next_id)
@@ -303,7 +306,7 @@ func _interrupt() -> void:
 	run_all_active = false
 	run_all_queue.clear()
 	interrupt_requested.emit()
-	status_label.text = "Stopping execution…"
+	status_label.text = tr("Stopping execution…")
 
 
 func _restart_after_stop() -> void:
@@ -364,7 +367,7 @@ func _index_of(cell_id: int) -> int:
 
 func _mark_dirty() -> void:
 	dirty = true
-	status_label.text = "Unsaved changes"
+	status_label.text = tr("Unsaved changes")
 	status_label.add_theme_color_override("font_color", Color("e2c08a"))
 
 
@@ -403,7 +406,7 @@ func _show_open_dialog() -> void:
 	var dialog := FileDialog.new()
 	dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 	dialog.access = FileDialog.ACCESS_FILESYSTEM
-	dialog.add_filter("*.ipynb", "Jupyter notebook")
+	dialog.add_filter("*.ipynb", tr("Jupyter notebook"))
 	dialog.current_dir = _documents_notebooks()
 	add_child(dialog)
 	dialog.file_selected.connect(func(path: String): _load_notebook(path); dialog.queue_free())
@@ -422,7 +425,7 @@ func _show_import_dialog() -> void:
 	var dialog := FileDialog.new()
 	dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 	dialog.access = FileDialog.ACCESS_FILESYSTEM
-	dialog.add_filter("*.py", "Python source")
+	dialog.add_filter("*.py", tr("Python source"))
 	dialog.current_dir = _documents_notebooks()
 	add_child(dialog)
 	dialog.file_selected.connect(func(path: String):
@@ -440,11 +443,11 @@ func _show_import_dialog() -> void:
 func _load_notebook(path: String) -> void:
 	var file := FileAccess.open(path, FileAccess.READ)
 	if file == null:
-		workspace_status.emit("Could not open notebook: " + path)
+		workspace_status.emit(tr("Could not open notebook: ") + path)
 		return
 	var parsed: Variant = JSON.parse_string(file.get_as_text())
 	if not parsed is Dictionary or not parsed.get("cells", []) is Array:
-		workspace_status.emit("This file is not a valid notebook JSON document.")
+		workspace_status.emit(tr("This file is not a valid notebook JSON document."))
 		return
 	for item in cells:
 		(item.panel as Control).queue_free()
@@ -460,7 +463,7 @@ func _load_notebook(path: String) -> void:
 			_restore_cell_outputs(index, notebook_cell.get("outputs", []))
 	active_path = path
 	dirty = false
-	status_label.text = "Opened %s · cells were not executed" % path.get_file()
+	status_label.text = tr("Opened %s · cells were not executed") % path.get_file()
 
 
 func _save_notebook() -> void:
@@ -468,7 +471,7 @@ func _save_notebook() -> void:
 		var dialog := FileDialog.new()
 		dialog.file_mode = FileDialog.FILE_MODE_SAVE_FILE
 		dialog.access = FileDialog.ACCESS_FILESYSTEM
-		dialog.add_filter("*.ipynb", "Jupyter notebook")
+		dialog.add_filter("*.ipynb", tr("Jupyter notebook"))
 		dialog.current_dir = _documents_notebooks()
 		add_child(dialog)
 		dialog.file_selected.connect(func(path: String):
@@ -505,19 +508,19 @@ func _save_to(path: String, is_recovery: bool = false) -> void:
 	var temporary := absolute + ".tmp"
 	var file := FileAccess.open(temporary, FileAccess.WRITE)
 	if file == null:
-		workspace_status.emit("Could not write notebook: " + path)
+		workspace_status.emit(tr("Could not write notebook: ") + path)
 		return
 	file.store_string(JSON.stringify(document, "\t"))
 	file.close()
 	var err := DirAccess.rename_absolute(temporary, absolute)
 	if err != OK:
 		DirAccess.remove_absolute(temporary)
-		workspace_status.emit("Notebook save failed (error %d)." % err)
+		workspace_status.emit(tr("Notebook save failed (error %d).") % err)
 		return
 	if not is_recovery:
 		dirty = false
 		autosave_elapsed = 0.0
-		status_label.text = "Saved %s" % path.get_file()
+		status_label.text = tr("Saved %s") % path.get_file()
 		status_label.add_theme_color_override("font_color", ACCENT)
 		var recovery := _local_data_root().path_join("notebook_recovery.ipynb")
 		if path != recovery and FileAccess.file_exists(recovery):
@@ -604,8 +607,10 @@ func _offer_recovery() -> void:
 	if not FileAccess.file_exists(path):
 		return
 	var dialog := ConfirmationDialog.new()
-	dialog.title = "Notebook recovery found"
-	dialog.dialog_text = "A recovered notebook is available from the last session. Restore it? It will not run automatically."
+	dialog.title = tr("Notebook recovery found")
+	dialog.dialog_text = tr("A recovered notebook is available from the last session. Restore it? It will not run automatically.")
+	dialog.get_ok_button().text = tr("OK")
+	dialog.get_cancel_button().text = tr("Cancel")
 	add_child(dialog)
 	dialog.confirmed.connect(func(): _load_notebook(path); dialog.queue_free())
 	dialog.canceled.connect(dialog.queue_free)
@@ -621,11 +626,11 @@ func _request_new_notebook() -> void:
 
 func _prompt_unsaved(continuation: Callable) -> void:
 	var dialog := ConfirmationDialog.new()
-	dialog.title = "Unsaved notebook"
-	dialog.dialog_text = "Save the current notebook before continuing?"
-	dialog.get_ok_button().text = "Save"
-	dialog.get_cancel_button().text = "Cancel"
-	dialog.add_button("Discard changes", true, "discard")
+	dialog.title = tr("Unsaved notebook")
+	dialog.dialog_text = tr("Save the current notebook before continuing?")
+	dialog.get_ok_button().text = tr("Save")
+	dialog.get_cancel_button().text = tr("Cancel")
+	dialog.add_button(tr("Discard changes"), true, "discard")
 	add_child(dialog)
 	dialog.popup_centered(Vector2i(480, 160))
 	dialog.confirmed.connect(func():

@@ -208,9 +208,9 @@ class GodotBridge:
     def _run_controller(self) -> None:
         script = Path(self.script).resolve() if self.script else DEFAULT_SCRIPT
         if not script.is_file():
-            self._log(f"Driving script not found: {script}")
+            self._log(f"주행 스크립트를 찾을 수 없음: {script}")
             return
-        self._log(f"Running supplied BEV controller: {script}")
+        self._log(f"컨트롤러 실행: {script.name}")
         print(f"Executing controller source: {script}", flush=True)
         facade = JchmFacade(self)
         self._facade = facade
@@ -235,12 +235,15 @@ class GodotBridge:
         module_builtins["print"] = controller_print
         namespace = {"__name__": "__main__", "__file__": str(script), "__builtins__": module_builtins}
         try:
+            # The clock reads 0 until the first frame. A script timing from there would see a jump
+            # to the simulator's age and, for example, give up at once on a lost line.
+            self.clock.next_frame()
             runpy.run_path(str(script), init_globals=namespace, run_name="__main__")
         except KeyboardInterrupt:
-            self._log("Controller stopped.")
+            self._log("컨트롤러가 중지되었습니다.")
         except BaseException as error:
             self.send_emergency_stop()
-            self._log(f"Controller error: {type(error).__name__}: {error}")
+            self._log(f"컨트롤러 오류: {type(error).__name__}: {error}")
             import traceback
             traceback.print_exc()
             raise

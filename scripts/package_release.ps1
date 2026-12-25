@@ -4,6 +4,7 @@ param(
     [string]$OutputRoot = "build\release-candidate"
 )
 $ErrorActionPreference = "Stop"
+$version = (Get-Content "release\versions.json" -Raw | ConvertFrom-Json).release_version
 $root = (Resolve-Path ".").Path
 $godot = (Resolve-Path $GodotExecutable).Path
 $template = (Resolve-Path $TemplateExecutable).Path
@@ -62,16 +63,25 @@ New-Item -ItemType Directory -Force -Path $stage | Out-Null
 Copy-Item -LiteralPath $export -Destination $stage
 $bridgeOutput = Join-Path $stage "python_bridge"
 New-Item -ItemType Directory -Force -Path $bridgeOutput | Out-Null
-foreach ($bridgeFile in @("notebook_host.py", "jchm.py", "run_python_controller.py", "user_supplied_controller.py", "verified_lap_controller.py")) {
+foreach ($bridgeFile in @("notebook_host.py", "jchm.py", "run_python_controller.py", "user_supplied_controller.py", "verified_lap_controller.py", "jepa_driver.py")) {
     Copy-Item -LiteralPath (Join-Path $root "python_bridge\$bridgeFile") -Destination $bridgeOutput
 }
 Copy-Item -LiteralPath $runtime -Destination (Join-Path $stage "python") -Recurse
+# A runtime built earlier holds the jchm.py of that day, and it wins over python_bridge: ship the current one.
+Copy-Item -LiteralPath (Join-Path $root "python_bridge\jchm.py") -Destination (Join-Path $stage "python\Lib\site-packages\jchm.py") -Force
 Copy-Item -LiteralPath (Join-Path $root "notebooks") -Destination $stage -Recurse
-Copy-Item -LiteralPath (Join-Path $root "LICENSE") -Destination $stage
+Copy-Item -LiteralPath (Join-Path $root "LICENSE"), (Join-Path $root "README.md") -Destination $stage
 Copy-Item -LiteralPath (Join-Path $root "THIRD_PARTY_NOTICES.md") -Destination $stage
 Copy-Item -LiteralPath (Join-Path $runtime "licenses") -Destination (Join-Path $stage "licenses") -Recurse
 New-Item -ItemType Directory -Force -Path (Join-Path $stage "docs") | Out-Null
 Copy-Item -LiteralPath (Join-Path $root "docs\INSTALLATION.md") -Destination (Join-Path $stage "docs")
+Copy-Item -LiteralPath (Join-Path $root "docs\AGENT_API.md") -Destination (Join-Path $stage "docs")
+Copy-Item -LiteralPath (Join-Path $root "docs\manual") -Destination (Join-Path $stage "docs") -Recurse
+Copy-Item -LiteralPath (Join-Path $root "AGENTS.md"), (Join-Path $root "llms.txt"), (Join-Path $root "calibration.json") -Destination $stage
+New-Item -ItemType Directory -Force -Path (Join-Path $stage "agent\examples") | Out-Null
+foreach ($kitFile in @("jajucha.py", "jajucha.cmd", "mcp.example.json", "examples\first_drive.py")) {
+    Copy-Item -LiteralPath (Join-Path $root "agent\$kitFile") -Destination (Join-Path $stage "agent\$kitFile")
+}
 
 dotnet restore launcher\JajuchaLauncher.csproj -r win-x64 --locked-mode -p:NuGetAudit=false
 if ($LASTEXITCODE -ne 0) { throw "Locked launcher restore failed." }
@@ -95,7 +105,7 @@ New-Item -ItemType Directory -Force -Path $packTemp | Out-Null
 try {
     $env:TEMP = $packTemp
     $env:TMP = $packTemp
-    dotnet tool run vpk pack --packId "Netherite1701.JajuchaGodotSimulator" --packVersion "0.1.0" --packTitle "Jajucha Godot Simulator" --packDir $stage --mainExe "JajuchaGodotSimulator.exe" --runtime "win-x64" --outputDir $dist
+    dotnet tool run vpk pack --packId "Netherite1701.JajuchaGodotSimulator" --packVersion $version --packTitle "Jajucha Godot Simulator" --packDir $stage --mainExe "JajuchaGodotSimulator.exe" --runtime "win-x64" --outputDir $dist
     $packageExitCode = $LASTEXITCODE
 } finally {
     $env:TEMP = $originalPackTemp
@@ -129,13 +139,8 @@ $selfTestResult = Get-Content -LiteralPath $selfTestReport -Raw | ConvertFrom-Js
 if (-not $selfTestResult.passed) { throw "Packaged structural self-test reported failure." }
 Copy-Item -LiteralPath $selfTestReport -Destination (Join-Path $dist "VERIFICATION_SELF_TEST.json") -Force
 Copy-Item -LiteralPath (Join-Path $root "docs\INSTALLATION.md") -Destination $dist
-Copy-Item -LiteralPath (Join-Path $root "docs\RELEASE_NOTES_0.1.0.md") -Destination $dist
-Copy-Item -LiteralPath (Join-Path $root "docs\LAP_VERIFICATION.md") -Destination $dist
-Copy-Item -LiteralPath (Join-Path $root "docs\VERIFICATION_REPORT.md") -Destination $dist
-$distRelease = Join-Path $dist "release"
-New-Item -ItemType Directory -Force -Path $distRelease | Out-Null
-Copy-Item -LiteralPath (Join-Path $root "release\qualification.json") -Destination $distRelease -Force
-Copy-Item -LiteralPath (Join-Path $root "release\evidence") -Destination $distRelease -Recurse -Force
+Copy-Item -LiteralPath (Join-Path $root "docs\RELEASE_NOTES_$version.md") -Destination $dist
+Copy-Item -LiteralPath (Join-Path $root "install.ps1"), (Join-Path $root "AGENTS.md") -Destination $dist
 $checksumFile = Join-Path $dist "SHA256SUMS.txt"
 Get-ChildItem -LiteralPath $dist -File -Recurse | Where-Object FullName -ne $checksumFile | Sort-Object FullName | ForEach-Object {
     $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLowerInvariant()

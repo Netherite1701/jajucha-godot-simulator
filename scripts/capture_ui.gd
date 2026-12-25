@@ -45,7 +45,7 @@ func capture() -> void:
 	root.content_scale_size = root.size
 	ui.tabs.current_tab = 0
 	ui.controls.Pause.pressed.emit()
-	assert(simulator.sim_paused and ui.controls.Pause.text == "Resume" and not ui.controls.Step.disabled)
+	assert(simulator.sim_paused and ui.controls.Pause.text == tr("Resume") and not ui.controls.Step.disabled)
 	await save_view("paused")
 	var paused_at: float = simulator.sim_time_s
 	ui.controls.Step.pressed.emit()

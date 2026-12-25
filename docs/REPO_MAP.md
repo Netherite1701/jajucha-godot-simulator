@@ -18,6 +18,8 @@ Layout of the repository after cleanup. "Local-only" entries are not in git
 | `LICENSE` | tracked | Project license | - |
 | `README.md` | tracked | Project overview and usage | - |
 | `THIRD_PARTY_NOTICES.md` | tracked | Third-party license notices | - |
+| `agent/` | tracked | Command line / MCP client for agents (`jajucha.py`) and examples; talks to `scripts/agent_server.gd` | - |
+| `AGENTS.md`, `llms.txt`, `install.ps1` | tracked | Agent guide and one-command installer, shipped with the release | - |
 | `assets/` | tracked | Shaders, meshes, panel textures, mission sign artwork | - |
 | `build/` | local-only | Keeps only `runtime/` (private Python runtime) and `godot/` (Godot export output); everything else is disposable packaging/test output | `scripts/build_python_runtime.ps1` (runtime), `scripts/package_release.ps1` (godot) |
 | `calibration.json` | tracked | Camera/vehicle calibration (intrinsics, frame, image size) | - |
