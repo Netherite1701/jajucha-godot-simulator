@@ -5,7 +5,7 @@ const Type1Track := preload("res://scripts/type1_track.gd")
 
 # Both tracks are always built, 100 m apart; only the selected one is drawn.
 const TYPE1_ORIGIN := Vector3(100.0, 0.0, 0.0)
-const APP_VERSION := "0.2.0"
+const APP_VERSION := "0.3.0"
 const TRACKS := {
 	"gym": {"label": "Competition gym", "controller": "user_supplied_controller.py", "origin": Vector3.ZERO, "center": Vector3(0.45, 0.0, 0.45), "fit_m": 6.6, "top_m": 11.5, "background": Color8(150, 148, 150)},
 	"type1": {"label": "TYPE-1 mat", "controller": "jepa_driver.py", "origin": TYPE1_ORIGIN, "center": TYPE1_ORIGIN, "fit_m": 2.7, "top_m": 4.4, "background": Type1Track.SURROUNDINGS},

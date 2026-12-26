@@ -297,7 +297,7 @@ def serve_mcp() -> None:
         reply: dict = {"jsonrpc": "2.0", "id": request["id"]}
         if method == "initialize":
             reply["result"] = {"protocolVersion": params.get("protocolVersion", "2025-06-18"),
-                               "capabilities": {"tools": {}}, "serverInfo": {"name": "jajucha", "version": "0.2.0"}}
+                               "capabilities": {"tools": {}}, "serverInfo": {"name": "jajucha", "version": "0.3.0"}}
         elif method == "tools/list":
             reply["result"] = {"tools": TOOLS}
         elif method == "ping":

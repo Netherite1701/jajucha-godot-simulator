@@ -76,6 +76,7 @@ Copy-Item -LiteralPath (Join-Path $runtime "licenses") -Destination (Join-Path $
 New-Item -ItemType Directory -Force -Path (Join-Path $stage "docs") | Out-Null
 Copy-Item -LiteralPath (Join-Path $root "docs\INSTALLATION.md") -Destination (Join-Path $stage "docs")
 Copy-Item -LiteralPath (Join-Path $root "docs\AGENT_API.md") -Destination (Join-Path $stage "docs")
+Copy-Item -LiteralPath (Join-Path $root "docs\MISSIONS.md") -Destination (Join-Path $stage "docs")
 Copy-Item -LiteralPath (Join-Path $root "docs\manual") -Destination (Join-Path $stage "docs") -Recurse
 Copy-Item -LiteralPath (Join-Path $root "AGENTS.md"), (Join-Path $root "llms.txt"), (Join-Path $root "calibration.json") -Destination $stage
 New-Item -ItemType Directory -Force -Path (Join-Path $stage "agent\examples") | Out-Null

@@ -8,7 +8,7 @@
 `%LOCALAPPDATA%\JajuchaGodotSimulatorData\agent.json`(또는 `%JAJUCHA_DATA_DIR%\agent.json`):
 
 ```json
-{"port": 8766, "token": "…", "pid": 1234, "version": "0.2.0"}
+{"port": 8766, "token": "…", "pid": 1234, "version": "0.3.0"}
 ```
 
 토큰은 시작할 때마다 바뀝니다. 시뮬레이터가 여러 개 열려 있으면 파일이 가장 최신 것을 가리킵니다.
