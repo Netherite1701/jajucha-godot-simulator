@@ -32,8 +32,8 @@ var _marshal_cell: Vector2i = Vector2i(-1, -1)
 var _has_marshal_cell: bool = false
 var _speed_limit: float = SPEED_LIMIT_DEFAULT
 
-## Set by the simulator while the car is emergency-stopped.
-var halted: bool = false
+## A collision or departure stops the clock until restart_pose() has put the car back.
+var relocation_needed: bool = false
 var _state: String = "waiting"
 var _clock_s: float = 0.0
 var _score: int = 100
@@ -59,6 +59,7 @@ var _marshal_left: bool = false
 
 var _initialized_pose: bool = false
 var _prev_position: Vector3 = Vector3.ZERO
+var _move_anchor: Vector3 = Vector3.ZERO
 var _prev_front: Vector2 = Vector2.ZERO
 var _last_position: Vector3 = Vector3.ZERO
 var _last_yaw: float = 0.0
@@ -106,6 +107,8 @@ func reset() -> void:
 	_stopped_anchor = Vector3.ZERO
 	_stopped_anchor_valid = false
 	_last_failed_section = ""
+	relocation_needed = false
+	_move_anchor = Vector3.ZERO
 	_init_missions()
 	changed.emit()
 
@@ -267,25 +270,26 @@ func _bonus(mission_id: String) -> int:
 func _success_text(mission_id: String) -> String:
 	match mission_id:
 		"start":
-			return tr("Start success")
+			return "Start success"
 		"tunnel":
-			return tr("Tunnel passed")
+			return "Tunnel passed"
 		"ramp":
-			return tr("Ramp passed")
+			return "Ramp passed"
 		"zone_a":
-			return tr("Obstacle zone cleared") if _course == "prelim" else tr("Obstacle zone A cleared")
+			return "Obstacle zone cleared" if _course == "prelim" else "Obstacle zone A cleared"
 		"zone_b":
-			return tr("Obstacle zone B cleared")
+			return "Obstacle zone B cleared"
 		"marshal":
-			return tr("Marshal stop")
+			return "Marshal stop"
 		"finish":
-			return tr("Finished")
+			return "Finished"
 		_:
 			return ""
 
 
-func _add_event(text: String) -> void:
-	_events.append({"t": _clock_s, "text": text})
+## `key` is English and a translation key; the dashboard translates it, the agent API reads `text`.
+func _add_event(key: String, args: Array = []) -> void:
+	_events.append({"t": _clock_s, "text": key if args.is_empty() else key % args, "key": key, "args": args})
 	while _events.size() > MAX_EVENTS:
 		_events.remove_at(0)
 
@@ -325,6 +329,14 @@ func on_event(kind: String, data: Dictionary) -> void:
 	if _state == "finished" or _state == "disqualified":
 		return
 	match kind:
+		"light_start":
+			if not _go_received:
+				_light_started = true
+		"light_cancel":
+			if not _go_received:
+				_light_started = false
+				_false_started = false
+				_move_anchor = _last_position
 		"light_block":
 			if str(_missions.get("start", "none")) != "none":
 				_light_started = true
@@ -332,9 +344,10 @@ func on_event(kind: String, data: Dictionary) -> void:
 			_light_started = true
 			if not _go_received:
 				_go_received = true
+				_move_anchor = _last_position
 				if _state == "waiting":
 					_state = "running"
-				_add_event(tr("GO"))
+				_add_event("GO")
 				changed.emit()
 		"speed":
 			_handle_speed(data)
@@ -343,11 +356,11 @@ func on_event(kind: String, data: Dictionary) -> void:
 		"marshal_leaving":
 			_marshal_left = true
 			if str(_missions.get("marshal", "none")) == "pending":
-				_fail_mission("marshal", 0, tr("Marshal left before the car stopped"))
+				_fail_mission("marshal", 0, "Marshal left before the car stopped")
 		"marshal_gone":
 			_marshal_left = true
 			if str(_missions.get("marshal", "none")) == "pending":
-				_fail_mission("marshal", 0, tr("Marshal missed"))
+				_fail_mission("marshal", 0, "Marshal missed")
 		_:
 			pass
 
@@ -363,10 +376,10 @@ func _handle_speed(data: Dictionary) -> void:
 	if str(_missions.get("flag", "none")) == "pending":
 		if passed:
 			_missions["flag"] = "success"
-			_add_event(tr("Speed pass %.2f m/s") % mps)
+			_add_event("Speed pass %.2f m/s", [mps])
 		else:
 			_missions["flag"] = "fail"
-			_add_event(tr("Speed too fast %.2f m/s") % mps)
+			_add_event("Speed too fast %.2f m/s", [mps])
 		changed.emit()
 
 
@@ -376,33 +389,33 @@ func on_collision(collider_name: String) -> void:
 	var lower: String = collider_name.to_lower()
 	var mission_id: String = ""
 	var penalty: int = 0
-	var text: String = tr("Collision with %s") % collider_name
+	var text: String = "Collision with %s"
 	if lower.contains("pitsign") or lower.contains("pit_sign") or lower.contains("pit sign"):
 		mission_id = "pit_sign"
 		penalty = 3
-		text = tr("Pit sign hit")
+		text = "Pit sign hit"
 	elif lower.contains("tunnel"):
 		mission_id = "tunnel"
-		text = tr("Tunnel wall hit")
+		text = "Tunnel wall hit"
 	elif lower.contains("marshal"):
 		mission_id = "marshal"
 		penalty = 4
-		text = tr("Marshal hit")
+		text = "Marshal hit"
 	elif lower.contains("obstacle"):
 		mission_id = _zone_of_collision(lower)
-		text = tr("Obstacle hit")
+		text = "Obstacle hit"
 	elif lower.contains("yellowflag") or lower.contains("yellow_flag") or lower.contains("flag"):
 		mission_id = "flag"
-		text = tr("Yellow flag hit")
+		text = "Yellow flag hit"
 	elif lower.contains("speedmeter") or lower.contains("speed_meter") or lower.contains("meter"):
 		mission_id = "flag"
-		text = tr("Speed meter hit")
+		text = "Speed meter hit"
 	elif lower.contains("startlight") or lower.contains("startinglight") or lower.contains("start_light") or lower.contains("start"):
 		mission_id = "start"
-		text = tr("Starting light hit")
+		text = "Starting light hit"
 	elif lower.contains("ramp"):
 		mission_id = "ramp"
-		text = tr("Ramp hit")
+		text = "Ramp hit"
 	if mission_id != "":
 		_last_failed_section = mission_id
 		var cur: String = str(_missions.get(mission_id, "none"))
@@ -416,9 +429,10 @@ func on_collision(collider_name: String) -> void:
 				_missions[mission_id] = "fail"
 			_add_event(text)
 	else:
-		_add_event(text)
+		_add_event(text, [collider_name])
 	if _state == "waiting" or _state == "running":
 		_state = "stopped"
+	relocation_needed = true
 	_stopped_anchor = _last_position
 	_stopped_anchor_valid = true
 	_touching = false
@@ -431,11 +445,10 @@ func on_collision(collider_name: String) -> void:
 func _zone_of_collision(lower: String) -> String:
 	if _course != "final":
 		return "zone_a"
-	var name_has_b: bool = lower.contains("zone_b") or lower.contains("zoneb")
-	var name_has_a: bool = lower.contains("zone_a") or lower.contains("zonea")
-	if name_has_b and not name_has_a:
+	# The cubes are named Obstacle_A_00, Obstacle_B_01 ...
+	if lower.contains("obstacle_b"):
 		return "zone_b"
-	if name_has_a and not name_has_b:
+	if lower.contains("obstacle_a"):
 		return "zone_a"
 	var cell: Vector2i = _cell_of_point(_last_position.x, _last_position.z)
 	if _is_zone_cell(cell):
@@ -468,9 +481,10 @@ func step(delta: float, position: Vector3, yaw: float, speed_mps: float) -> void
 	_last_speed = speed_mps
 	var front_now: Vector2 = _front_point(position, yaw)
 	var had_prev: bool = _initialized_pose
-	var moved: bool = false
-	if had_prev:
-		moved = position.distance_to(_prev_position) > MOVE_EPS or absf(speed_mps) > 0.01
+	# Moved since the run was armed or GO, however slowly; a commanded speed alone does not count.
+	if not had_prev:
+		_move_anchor = position
+	var moved: bool = _flat_distance(position, _move_anchor) > MOVE_EPS
 	if _state == "finished" or _state == "disqualified":
 		_prev_position = position
 		_prev_front = front_now
@@ -478,10 +492,7 @@ func step(delta: float, position: Vector3, yaw: float, speed_mps: float) -> void
 		return
 	if _state == "stopped":
 		var resumed: bool = false
-		if halted:
-			# The car still rolls out of the crash; only driving after a relocation restarts the clock.
-			_stopped_anchor = position
-		elif _stopped_anchor_valid and (position.distance_to(_stopped_anchor) > STOP_EPS or absf(speed_mps) > 0.01):
+		if not relocation_needed and _stopped_anchor_valid and _flat_distance(position, _stopped_anchor) > STOP_EPS:
 			_state = "running"
 			_stopped_anchor_valid = false
 			if _pending_progress_jump > _progress:
@@ -493,7 +504,7 @@ func step(delta: float, position: Vector3, yaw: float, speed_mps: float) -> void
 			_in_departure = false
 			if speed_mps >= MARSHAL_STOP_SPEED:
 				_marshal_stop_s = 0.0
-			_add_event(tr("Clock resumed"))
+			_add_event("Clock resumed")
 			changed.emit()
 			resumed = true
 		if not resumed:
@@ -512,7 +523,7 @@ func step(delta: float, position: Vector3, yaw: float, speed_mps: float) -> void
 			_has_moved = true
 			if str(_missions.get("start", "none")) == "pending":
 				_missions["start"] = "none"
-			_add_event(tr("Manual start"))
+			_add_event("Manual start")
 			changed.emit()
 	if _state == "running":
 		_clock_s += delta
@@ -522,7 +533,7 @@ func step(delta: float, position: Vector3, yaw: float, speed_mps: float) -> void
 			if moved:
 				_award_mission("start")
 			elif _clock_s >= START_DEADLINE_S:
-				_fail_mission("start", 0, tr("Start failed: no movement within 5 s"))
+				_fail_mission("start", 0, "Start failed: no movement within 5 s")
 		_update_marshal_stop(delta, position, yaw, speed_mps)
 		_update_progress(position)
 		_update_sections()
@@ -547,7 +558,7 @@ func _trigger_false_start() -> void:
 	elif str(_missions.get("start", "none")) == "success":
 		_score -= 4
 		_missions["start"] = "fail"
-	_add_event(tr("False start"))
+	_add_event("False start")
 	changed.emit()
 
 
@@ -616,9 +627,9 @@ func _update_sections() -> void:
 			continue
 		match sid:
 			"flag":
-				_fail_mission("flag", 0, tr("Speed not measured"))
+				_fail_mission("flag", 0, "Speed not measured")
 			"marshal":
-				_fail_mission("marshal", 0, tr("Marshal missed"))
+				_fail_mission("marshal", 0, "Marshal missed")
 			"tunnel", "ramp", "zone_a", "zone_b":
 				_award_mission(sid)
 			_:
@@ -693,13 +704,13 @@ func _judge_lane(delta: float, position: Vector3, yaw: float) -> void:
 			_next_touch_second = 1
 			_lane_touches += 1
 			_score -= 1
-			_add_event(tr("Lane touch"))
+			_add_event("Lane touch")
 			changed.emit()
 		_touch_run_s += delta
 		_lane_touch_seconds += delta
 		while _touch_run_s >= float(_next_touch_second) - 0.000001:
 			_score -= 1
-			_add_event(tr("Lane touch held %d s") % _next_touch_second)
+			_add_event("Lane touch held %d s", [_next_touch_second])
 			changed.emit()
 			_next_touch_second += 1
 	else:
@@ -710,20 +721,25 @@ func _judge_lane(delta: float, position: Vector3, yaw: float) -> void:
 		_in_departure = true
 		_departures += 1
 		_score -= 10
-		_add_event(tr("Lane departure"))
+		_add_event("Lane departure")
 		changed.emit()
 		if _departures >= 3:
 			_state = "disqualified"
-			_add_event(tr("Disqualified after 3 departures"))
+			_add_event("Disqualified after 3 departures")
 			changed.emit()
 		else:
 			_state = "stopped"
+			relocation_needed = true
 			_stopped_anchor = position
 			_stopped_anchor_valid = true
 			_last_failed_section = ""
 			_touching = false
 			_touch_run_s = 0.0
 			_next_touch_second = 1
+
+
+func _flat_distance(a: Vector3, b: Vector3) -> float:
+	return Vector2(a.x - b.x, a.z - b.z).length()
 
 
 func _front_point(position: Vector3, yaw: float) -> Vector2:
@@ -782,6 +798,7 @@ func restart_pose() -> Dictionary:
 		return {"position": pos, "yaw": yaw}
 	if _state == "running" or _state == "waiting":
 		_state = "stopped"
+	relocation_needed = false
 	_stopped_anchor = pos
 	_stopped_anchor_valid = true
 	if found_section:
@@ -810,7 +827,8 @@ func _nearest_route_cell_behind() -> Dictionary:
 	var p: Vector2 = Vector2(_last_position.x, _last_position.z)
 	var centers: Array[Vector2] = []
 	for i: int in range(n):
-		centers.append(_cell_center_xz(_route[i]))
+		var lane: Vector3 = MissionLayout._lane_pose(_route, i)["position"]
+		centers.append(Vector2(lane.x, lane.z))
 	var best_i: int = clampi(_progress, 0, n - 1)
 	var best_d: float = INF
 	var found: bool = false
@@ -839,15 +857,7 @@ func _nearest_route_cell_behind() -> Dictionary:
 				best_d = d2
 				best_i = i
 	var pos3: Vector3 = Vector3(centers[best_i].x, 0.0, centers[best_i].y)
-	var out_yaw: float = _last_yaw
-	if n > 1:
-		var dir2: Vector2 = Vector2(-1.0, 0.0)
-		if best_i + 1 < n:
-			dir2 = (centers[best_i + 1] - centers[best_i]).normalized()
-		else:
-			dir2 = (centers[best_i] - centers[best_i - 1]).normalized()
-		if dir2.length() > 0.001:
-			out_yaw = atan2(-dir2.x, -dir2.y)
+	var out_yaw: float = float(MissionLayout._lane_pose(_route, best_i)["yaw"]) if n > 1 else _last_yaw
 	return {"position": pos3, "yaw": out_yaw}
 
 

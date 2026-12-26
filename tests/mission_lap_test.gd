@@ -1,13 +1,12 @@
 extends SceneTree
 ## Real-physics laps of the mission courses with a path-following test driver, then crashes, relocation and course switching.
-## godot --headless --path . --script res://tests/mission_lap_test.gd [-- --only=final:0 | --only=crashes]
+## godot --headless --path . --script res://tests/mission_lap_test.gd [-- --only=final:0 | --only=crashes | --only=paths:0]
 
 const SPEEDUP := 20
 const TICK := 0.025
 const FAST := 0.249
 const SLOW := 0.198
 const STEP := 0.02
-const RADIUS := 0.45
 const WHEELBASE := 0.144
 
 var sim: Node
@@ -38,7 +37,14 @@ func run() -> void:
 	for argument: String in OS.get_cmdline_user_args():
 		if argument.begins_with("--only="):
 			only = argument.get_slice("=", 1)
-	if only == "crashes":
+	if only.begins_with("paths"):
+		# --only=paths:20 checks seeds 20-39: every layout must leave a way through the cubes.
+		laps = []
+		for layout_seed in range(int(only.get_slice(":", 1)), int(only.get_slice(":", 1)) + 20):
+			for course: String in ["prelim", "final"]:
+				var size := MissionLayout.drive_path(MissionLayout.build(course, layout_seed)).size()
+				check(size > 10, "%s:%d can be driven through the cubes" % [course, layout_seed])
+	elif only == "crashes":
 		laps = []
 	elif not only.is_empty():
 		laps = [only]
@@ -154,7 +160,7 @@ func lap_path(layout: Dictionary) -> PackedVector2Array:
 		Vector2i(0, 0), Vector2i(1, 0), Vector2i(2, 0), Vector2i(3, 0), Vector2i(4, 0), Vector2i(5, 0), Vector2i(6, 0)]
 	var after: Array[Vector2i] = [Vector2i(9, 1), Vector2i(9, 2), Vector2i(10, 2), Vector2i(10, 3), Vector2i(10, 4), Vector2i(10, 5), Vector2i(9, 5), Vector2i(8, 5), Vector2i(7, 5), Vector2i(6, 5), Vector2i(5, 5)]
 	centre_line(before, raw)
-	var zone := zone_path(layout, Vector2(0.9, -1.80), Vector2(4.05, -0.45))
+	var zone := MissionLayout.drive_path(layout)
 	if zone.is_empty():
 		return zone
 	raw.append_array(zone)
@@ -180,72 +186,6 @@ func centre_line(cells: Array[Vector2i], raw: PackedVector2Array) -> void:
 				raw.append(c + a + b - b * cos(t * PI / 2) - a * sin(t * PI / 2))
 
 
-## Hybrid A*: every step is an arc the car can steer, every pose keeps the wheels in the lane and the body off the cubes.
-func zone_path(layout: Dictionary, from: Vector2, to: Vector2) -> PackedVector2Array:
-	var cubes: Array[Vector2] = []
-	for cube: Dictionary in layout["obstacles"]:
-		cubes.append(Vector2(cube["position"].x, cube["position"].z))
-	for margin: float in [0.05, 0.035, 0.02]:
-		var states: Array[Vector3] = [Vector3(from.x, from.y, -PI / 2)]
-		var parent: Array[int] = [-1]
-		var cost: Array[float] = [0.0]
-		var closed := {}
-		var buckets := {}
-		buckets[int(from.distance_to(to) * 50)] = [0]
-		var level := 0
-		while level < 600:
-			if not buckets.has(level) or (buckets[level] as Array).is_empty():
-				level += 1
-				continue
-			var id: int = (buckets[level] as Array).pop_back()
-			var state := states[id]
-			var key := Vector3i(roundi(state.x / 0.03), roundi(state.y / 0.03), roundi(wrapf(state.z, -PI, PI) / 0.13))
-			if closed.has(key):
-				continue
-			closed[key] = true
-			if absf(state.x - to.x) < 0.02 and absf(state.y - to.y) < 0.06 and absf(angle_difference(state.z, PI)) < 0.12:
-				var out := PackedVector2Array()
-				while id >= 0:
-					out.append(Vector2(states[id].x, states[id].y))
-					id = parent[id]
-				out.reverse()
-				return out
-			for bend: float in [0.0, -0.5, 0.5, -1.0, 1.0]:
-				var next := state
-				for i in 3:
-					next.z += bend * 0.02 / RADIUS
-					next.x -= sin(next.z) * 0.02
-					next.y -= cos(next.z) * 0.02
-				if next.y > to.y + 0.06 or not is_free(next, cubes, margin):
-					continue
-				states.append(next)
-				parent.append(id)
-				cost.append(cost[id] + 0.06 + absf(bend) * 0.01)
-				var rank := maxi(level, int((cost[-1] + Vector2(next.x, next.y).distance_to(to)) * 50))
-				if not buckets.has(rank):
-					buckets[rank] = []
-				(buckets[rank] as Array).append(states.size() - 1)
-	return PackedVector2Array()
-
-
-func is_free(pose: Vector3, cubes: Array[Vector2], margin: float) -> bool:
-	var ahead := Vector2(-sin(pose.z), -cos(pose.z))
-	var side := Vector2(-ahead.y, ahead.x)
-	var here := Vector2(pose.x, pose.y)
-	for along: float in [0.0, WHEELBASE]:
-		for across: float in [-1.0, 1.0]:
-			var wheel := here + ahead * along + side * across * (0.089 + margin * 0.6)
-			if MissionLayout.lane_value(wheel.x, wheel.y) != 255:
-				return false
-	for cube: Vector2 in cubes:
-		var local := cube - here
-		var x := absf(local.dot(ahead) - 0.063) - 0.126      # body from 63 mm behind the rear axle to the bumper
-		var y := absf(local.dot(side)) - 0.089
-		if Vector2(maxf(x, 0.0), maxf(y, 0.0)).length() < 0.106 + margin:
-			return false
-	return true
-
-
 # ---- crashes, LiDAR, switching ----
 
 func place(p: Vector2, direction: Vector2) -> void:
@@ -254,7 +194,7 @@ func place(p: Vector2, direction: Vector2) -> void:
 	sim._sync_sensor_transforms()
 
 
-func ram(p: Vector2, direction: Vector2, body: String, mission_id: String) -> void:
+func ram(p: Vector2, direction: Vector2, body: String, mission_id: String, penalty: int = 0) -> void:
 	sim.restart_run()
 	place(p, direction)
 	sim.python_override = true
@@ -266,7 +206,9 @@ func ram(p: Vector2, direction: Vector2, body: String, mission_id: String) -> vo
 		if absf(wrapf(sim.lidar_angles_deg[i], -180.0, 180.0)) < 8.0:
 			nearest_ahead = minf(nearest_ahead, sim.lidar_ranges_mm[i])
 	check(nearest_ahead < 900.0, "LiDAR sees the %s ahead (%.0f mm)" % [body, nearest_ahead])
+	var before := 100
 	for i in 400:
+		before = int(sim.referee.report()["score"])
 		sim.queue_drive_command(0.0, SLOW)
 		await physics_frame
 		sim.python_override = true
@@ -274,7 +216,11 @@ func ram(p: Vector2, direction: Vector2, body: String, mission_id: String) -> vo
 			break
 	var report: Dictionary = sim.referee.report()
 	check(sim.emergency_stopped and body in sim.stop_reason, "the %s stops the car (%s)" % [body, sim.stop_reason.left(80)])
-	check(report["state"] == "stopped" and (mission_id.is_empty() or report["missions"].get(mission_id, "") == "fail"), "%s crash is booked under %s (%s %s)" % [body, mission_id, report["state"], report["missions"]])
+	check(report["state"] == "stopped" and report["missions"].get(mission_id, "") == "fail", "%s crash is booked under %s (%s %s)" % [body, mission_id, report["state"], report["missions"]])
+	check(before - int(report["score"]) >= penalty, "the %s costs %d points (%d -> %d)" % [body, penalty, before, report["score"]])
+	for i in 40:
+		await physics_frame
+	check(is_equal_approx(report["clock_s"], sim.referee.report()["clock_s"]), "the clock stands still after the %s crash" % body)
 	sim.relocate_car()
 	var clock: float = sim.referee.report()["clock_s"]
 	for i in 20:
@@ -296,12 +242,38 @@ func crashes() -> void:
 	await ram(Vector2(cube.x - 0.6, cube.z), Vector2.RIGHT, "Obstacle", "zone_a")
 	await ram(Vector2(-1.0, 2.70), Vector2.LEFT, "TunnelWall", "tunnel")
 	var sign_position: Vector3 = layout["pit_signs"][0]["position"]
-	await ram(Vector2(sign_position.x, sign_position.z - 0.65), Vector2.DOWN, "PitSign", "")
-	check(int(sim.referee.report()["score"]) <= 97, "a pit sign costs 3 points")
+	await ram(Vector2(sign_position.x, sign_position.z - 0.65), Vector2.DOWN, "PitSign", "pit_sign", 3)
 	var marshal: Dictionary = layout["marshal"]
 	var m: Vector3 = marshal["position"]
 	var d: Vector2 = marshal["direction"]
-	await ram(Vector2(m.x, m.z) - d * 0.55, d, "Marshal", "marshal")
+	await ram(Vector2(m.x, m.z) - d * 0.55, d, "Marshal", "marshal", 4)
+	var b_cube := {}
+	for item: Dictionary in layout["obstacles"]:
+		if item["zone"] == "B" and absf(item["position"].z + 1.80) < 0.15:
+			b_cube = item
+	if check(not b_cube.is_empty(), "layout 0 has a zone B cube on the racing line"):
+		var b: Vector3 = b_cube["position"]
+		await ram(Vector2(b.x - 0.5, b.z), Vector2.RIGHT, "Obstacle_B", "zone_b")
+		check(sim.referee.report()["missions"]["zone_a"] != "fail", "a zone B cube does not fail zone A")
+	await leave_lane()
+
+
+## Steering off the track stops car and clock until the relocation, which puts the car on the lane.
+func leave_lane() -> void:
+	sim.restart_run()
+	for i in 400:
+		sim.python_override = true
+		sim.queue_drive_command(-0.6, SLOW)
+		await physics_frame
+		if sim.emergency_stopped:
+			break
+	var report: Dictionary = sim.referee.report()
+	check(int(report["departures"]) == 1 and report["state"] == "stopped" and sim.emergency_stopped, "leaving the lane stops the car (%s)" % sim.stop_reason)
+	for i in 40:
+		await physics_frame
+	check(is_equal_approx(report["clock_s"], sim.referee.report()["clock_s"]), "the clock stands still after the departure")
+	sim.relocate_car()
+	check(MissionLayout.lane_value(sim.vehicle.global_position.x, sim.vehicle.global_position.z) == 255, "the relocated car stands on the lane")
 
 
 ## Everything of the practice world that a course hides, to compare before and after.

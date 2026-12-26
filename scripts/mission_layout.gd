@@ -16,6 +16,8 @@ const START_POSE := {
 const BOARD_X0 := -4.5
 const BOARD_Z0 := -2.25
 const TILE_SIZE := 0.9
+const WHEELBASE_M := 0.144
+const TURN_RADIUS_M := 0.45
 const CAR_HALF_WIDTH := 0.0888
 const OBSTACLE_HALF := 0.075
 const OBSTACLE_HEIGHT := 0.075
@@ -151,7 +153,7 @@ static func build(course: String, layout_seed: int) -> Dictionary:
 		for _attempt in 64:
 			obstacles = _random_obstacles(c, rng)
 			var probe: Dictionary = {"obstacles": obstacles}
-			if passable(probe):
+			if passable(probe) and not drive_path(probe, [0.02]).is_empty():
 				accepted = true
 				break
 		if not accepted:
@@ -254,6 +256,74 @@ static func passable(layout: Dictionary, clearance_m: float = 0.10) -> bool:
 			queue[tail] = nidx
 			tail += 1
 	return false
+
+
+## The way through the obstacle zone for a real car, or empty. Hybrid A*: every step is an arc the car can steer, every pose keeps the wheels in the lane and the body off the cubes.
+static func drive_path(layout: Dictionary, margins: Array[float] = [0.05, 0.035, 0.02]) -> PackedVector2Array:
+	var from := Vector2(0.9, -1.80)
+	var to := Vector2(4.05, -0.45)
+	var cubes: Array[Vector2] = []
+	for cube: Dictionary in layout["obstacles"]:
+		cubes.append(Vector2(cube["position"].x, cube["position"].z))
+	for margin: float in margins:
+		var states: Array[Vector3] = [Vector3(from.x, from.y, -PI / 2)]
+		var parent: Array[int] = [-1]
+		var cost: Array[float] = [0.0]
+		var closed := {}
+		var buckets := {}
+		buckets[int(from.distance_to(to) * 50)] = [0]
+		var level := 0
+		while level < 600:
+			if not buckets.has(level) or (buckets[level] as Array).is_empty():
+				level += 1
+				continue
+			var id: int = (buckets[level] as Array).pop_back()
+			var state := states[id]
+			var key := Vector3i(roundi(state.x / 0.03), roundi(state.y / 0.03), roundi(wrapf(state.z, -PI, PI) / 0.13))
+			if closed.has(key):
+				continue
+			closed[key] = true
+			if absf(state.x - to.x) < 0.02 and absf(state.y - to.y) < 0.06 and absf(angle_difference(state.z, PI)) < 0.12:
+				var out := PackedVector2Array()
+				while id >= 0:
+					out.append(Vector2(states[id].x, states[id].y))
+					id = parent[id]
+				out.reverse()
+				return out
+			for bend: float in [0.0, -0.5, 0.5, -1.0, 1.0]:
+				var next := state
+				for i in 3:
+					next.z += bend * 0.02 / TURN_RADIUS_M
+					next.x -= sin(next.z) * 0.02
+					next.y -= cos(next.z) * 0.02
+				if next.y > to.y + 0.06 or not _pose_free(next, cubes, margin):
+					continue
+				states.append(next)
+				parent.append(id)
+				cost.append(cost[id] + 0.06 + absf(bend) * 0.01)
+				var rank := maxi(level, int((cost[-1] + Vector2(next.x, next.y).distance_to(to)) * 50))
+				if not buckets.has(rank):
+					buckets[rank] = []
+				(buckets[rank] as Array).append(states.size() - 1)
+	return PackedVector2Array()
+
+
+static func _pose_free(pose: Vector3, cubes: Array[Vector2], margin: float) -> bool:
+	var ahead := Vector2(-sin(pose.z), -cos(pose.z))
+	var side := Vector2(-ahead.y, ahead.x)
+	var here := Vector2(pose.x, pose.y)
+	for along: float in [0.0, WHEELBASE_M]:
+		for across: float in [-1.0, 1.0]:
+			var wheel := here + ahead * along + side * across * (0.089 + margin * 0.6)
+			if lane_value(wheel.x, wheel.y) != 255:
+				return false
+	for cube: Vector2 in cubes:
+		var local := cube - here
+		var x := absf(local.dot(ahead) - 0.063) - 0.126      # body from 63 mm behind the rear axle to the bumper
+		var y := absf(local.dot(side)) - 0.089
+		if Vector2(maxf(x, 0.0), maxf(y, 0.0)).length() < 0.106 + margin:
+			return false
+	return true
 
 
 static func cell_center(cell: Vector2i) -> Vector3:

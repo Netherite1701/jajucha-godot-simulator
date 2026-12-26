@@ -305,7 +305,7 @@ def serve_mcp() -> None:
         elif method == "tools/call":
             try:
                 reply["result"] = {"content": _use_tool(params.get("name", ""), params.get("arguments") or {})}
-            except (SimError, KeyError, TypeError, OSError) as error:
+            except (SimError, KeyError, TypeError, ValueError, OSError) as error:
                 reply["result"] = {"content": [{"type": "text", "text": f"{type(error).__name__}: {error}"}], "isError": True}
         else:
             reply["error"] = {"code": -32601, "message": f"unknown method {method}"}

@@ -60,7 +60,9 @@ def main() -> None:
         assert cli("relocate")["mission"]["course"] == "final"
         assert cli("light-go")["mission"]["course"] == "final"
         assert cli("course", "prelim", "--seed", "0")["mission"]["course"] == "prelim"
+        cli("course", "semifinal", fails=True)
         practice = cli("course", "practice")
+        cli("relocate", fails=True)
         assert practice["course"] == "practice" and "mission" not in practice
         assert cli("track", "type1")["track"] == "type1"
         assert "mission" not in cli("status")

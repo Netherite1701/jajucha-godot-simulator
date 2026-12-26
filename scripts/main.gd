@@ -378,8 +378,10 @@ func _physics_process(delta: float) -> void:
 		if mission != null:
 			mission.step(delta)
 		if referee != null:
-			referee.halted = emergency_stopped
-			referee.step(delta, vehicle.global_position, vehicle.rotation.y, commanded_speed_mps)
+			var real := vehicle.get_real_velocity()
+			referee.step(delta, vehicle.global_position, vehicle.rotation.y, Vector2(real.x, real.z).length())
+			if referee.relocation_needed and not emergency_stopped:
+				emergency_stop(tr("Rule stop: relocate the car"))
 	sim_time_s += delta
 	sensor_timer += delta
 	if sensor_timer >= SENSOR_SAMPLE_INTERVAL_S:

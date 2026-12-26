@@ -503,7 +503,9 @@ func update_mission(report: Dictionary) -> void:
 	for i in range(first, events.size()):
 		var entry: Variant = events[i]
 		if entry is Dictionary:
-			event_lines.append("%5.1fs  %s" % [float(entry.get("t", 0.0)), tr(str(entry.get("text", "")))])
+			var args: Array = entry.get("args", [])
+			var text := tr(str(entry.get("key", "")))
+			event_lines.append("%5.1fs  %s" % [float(entry.get("t", 0.0)), text if args.is_empty() else text % args])
 	mission_events.text = "\n".join(event_lines)
 
 

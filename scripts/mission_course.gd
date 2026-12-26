@@ -45,6 +45,7 @@ var _short_beep: AudioStreamWAV
 var _long_beep: AudioStreamWAV
 var _light_elapsed: float = 0.0
 var _light_go_at: float = -1.0
+var _light_rng := RandomNumberGenerator.new()
 
 var _marshal_body: AnimatableBody3D
 var _marshal_shape: CollisionShape3D
@@ -84,6 +85,7 @@ func setup(layout: Dictionary, vehicle: CharacterBody3D) -> void:
 	_build_flag()
 	_build_speed_meter()
 	_build_marshal()
+	_light_rng.seed = hash([str(_layout.get("course", "")), int(_layout.get("seed", 0))])
 	_time = 0.0
 	reset_run()
 
@@ -134,6 +136,7 @@ func reset_run() -> void:
 
 
 func start_light_sequence() -> void:
+	event.emit("light_start", {})
 	light_running = true
 	_light_elapsed = 0.0
 	_light_go_at = -1.0
@@ -144,6 +147,8 @@ func start_light_sequence() -> void:
 
 
 func cancel_light_sequence() -> void:
+	if light_running:
+		event.emit("light_cancel", {})
 	light_running = false
 	_light_elapsed = 0.0
 	_light_go_at = -1.0
@@ -442,7 +447,7 @@ func _step_light(delta: float) -> void:
 			_play_beep(_short_beep)
 			event.emit("light_block", {"count": block})
 		if light_count == 4 and _light_go_at < 0.0:
-			_light_go_at = _light_elapsed + randf_range(3.0, 6.0)
+			_light_go_at = _light_elapsed + _light_rng.randf_range(3.0, 6.0)
 	if _light_go_at >= 0.0 and _light_elapsed >= _light_go_at:
 		light_running = false
 		light_count = 0
@@ -870,7 +875,7 @@ func _build_obstacles() -> void:
 			color = raw_color
 		elif raw_color is String:
 			color = Color(str(raw_color))
-		var body: StaticBody3D = _body(self, "Obstacle_%02d" % index, pos, yaw)
+		var body: StaticBody3D = _body(self, "Obstacle_%s_%02d" % [str(data.get("zone", "A")), index], pos, yaw)
 		_add_box_shape(body, Vector3(0.15, 0.15, 0.15), Vector3.ZERO)
 		var mesh: BoxMesh = BoxMesh.new()
 		mesh.size = Vector3(0.15, 0.15, 0.15)

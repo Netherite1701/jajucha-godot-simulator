@@ -19,6 +19,9 @@ func run_checks() -> void:
 		return
 	if not _check_collisions():
 		return
+	if not _check_light_states():
+		quit(1)
+		return
 	if not _check_marshal():
 		return
 	if not _check_speed():
@@ -544,7 +547,8 @@ func _check_collisions() -> bool:
 		{"name": "PitSign_320x130mm", "start": "manual", "mission": "pit_sign", "penalty": 3},
 		{"name": "TunnelWall_01", "start": "manual", "mission": "tunnel", "penalty": 0},
 		{"name": "Ramp_0", "start": "manual", "mission": "ramp", "penalty": 0},
-		{"name": "Obstacle_A_0", "start": "manual", "mission": "zone_b", "penalty": 0},
+		{"name": "Obstacle_A_00", "start": "manual", "mission": "zone_a", "penalty": 0},
+		{"name": "Obstacle_B_02", "start": "manual", "mission": "zone_b", "penalty": 0},
 		{"name": "YellowFlag", "start": "manual", "mission": "flag", "penalty": 0},
 		{"name": "SpeedMeter", "start": "manual", "mission": "flag", "penalty": 0},
 		{"name": "Marshal", "start": "manual", "mission": "marshal", "penalty": 4},
@@ -580,11 +584,46 @@ func _check_collisions() -> bool:
 		if not _check(int(rep["score"]) == expected_score, "collision with %s applies penalty %d (score %d)" % [name_s, penalty, int(rep["score"])]):
 			return false
 		var clock0: float = float(rep["clock_s"])
-		ref.step(1.0, pos, yaw, 0.0)
+		for k: int in range(10):
+			ref.step(0.1, pos + Vector3(-0.005 * k, 0.0, 0.0), yaw, 0.2)
 		rep = ref.report()
 		if not _check(is_equal_approx(float(rep["clock_s"]), clock0), "collision with %s pauses the clock until relocation" % name_s):
 			return false
 	return true
+
+
+func _check_light_states() -> bool:
+	var layout: Dictionary = MissionLayout.build("prelim", 0)
+	var sp: Vector3 = MissionLayout.START_POSE["position"]
+	var sy: float = float(MissionLayout.START_POSE["yaw"])
+	var ref: MissionReferee = MissionReferee.new()
+	ref.setup(layout)
+	ref.step(0.05, sp, sy, 0.0)
+	ref.on_event("light_start", {})
+	for k: int in range(1, 30):
+		ref.step(0.05, sp + Vector3(-0.01 * k, 0.0, 0.0), sy, 0.2)
+	var rep: Dictionary = ref.report()
+	if not _check(str(rep["state"]) == "waiting" and str((rep["missions"] as Dictionary)["start"]) == "fail" and int(rep["score"]) == 96, "driving off before the first lamp is a false start"):
+		return false
+	ref = MissionReferee.new()
+	ref.setup(layout)
+	ref.step(0.05, sp, sy, 0.0)
+	ref.on_event("light_start", {})
+	ref.on_event("light_cancel", {})
+	ref.step(0.05, sp, sy, 0.2)
+	if not _check(str(ref.report()["state"]) == "waiting", "a commanded speed without movement starts nothing"):
+		return false
+	for k: int in range(1, 10):
+		ref.step(0.05, sp + Vector3(-0.002 * k, 0.0, 0.0), sy, 0.04)
+	if not _check(str(ref.report()["state"]) == "running", "a cancelled light still allows a manual start"):
+		return false
+	var route: Array[Vector2i] = []
+	route.assign(layout["route"] as Array)
+	for i: int in range(route.size()):
+		var lane: Vector3 = MissionLayout._lane_pose(route, i)["position"]
+		if MissionLayout.lane_value(lane.x, lane.z) != 255:
+			return _check(false, "relocation point of cell %s is on the lane" % route[i])
+	return _check(true, "every relocation point is on the lane")
 
 
 # --- marshal -------------------------------------------------------------------
@@ -703,7 +742,8 @@ func _check_relocation_clock() -> bool:
 	if not _check(int(rep["departures"]) == 1 and str(rep["state"]) == "stopped", "departure stops for relocation"):
 		return false
 	var c1: float = float(rep["clock_s"])
-	ref.step(1.0, off_pos, yaw, 0.0)
+	for k: int in range(10):
+		ref.step(0.1, off_pos + Vector3(-0.005 * k, 0.0, 0.0), yaw, 0.2)
 	rep = ref.report()
 	if not _check(is_equal_approx(float(rep["clock_s"]), c1), "clock is paused while stopped"):
 		return false

@@ -300,6 +300,8 @@ func _handle(client: Dictionary, request: Dictionary) -> void:
 			var course := str(request.get("name", ""))
 			if not MissionLayout.COURSES.has(course):
 				_fail(client, request, "course must be one of: " + ", ".join(MissionLayout.COURSES.keys()))
+			elif not (request.get("seed", 0) is float or request.get("seed", 0) is int):
+				_fail(client, request, "seed must be a whole number.")
 			else:
 				if not drive.is_empty():
 					_finish_drive("course changed")
@@ -307,6 +309,8 @@ func _handle(client: Dictionary, request: Dictionary) -> void:
 				sim.set_course(course, int(request.get("seed", 0)))
 				sim._render_sensor_bundle()
 				_reply(client, request, _status())
+		"relocate" when sim.course_name == "practice":
+			_fail(client, request, "Relocating needs a competition course; choose prelim or final first, or use reset.")
 		"relocate":
 			if not drive.is_empty():
 				_finish_drive("relocate requested")

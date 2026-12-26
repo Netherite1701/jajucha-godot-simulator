@@ -257,5 +257,6 @@
  "Lane touch": "차선 침범",
  "Lane touch held %d s": "차선 침범 %d초 지속",
  "Lane departure": "차선 이탈",
- "Disqualified after 3 departures": "차선 이탈 3회로 실격"
+ "Disqualified after 3 departures": "차선 이탈 3회로 실격",
+ "Rule stop: relocate the car": "규정 정지: 재배치를 누르세요"
 }
