@@ -53,8 +53,22 @@ def main() -> None:
 
         assert cli("reset")["pose"] == first["pose"]
         assert cli("light", "weak")["light"] == "weak"
+        final = cli("course", "final", "--seed", "3")
+        assert final["course"] == "final" and final["course_seed"] == 3
+        assert final["mission"]["course"] == "final" and final["mission"]["state"] == "waiting"
+        assert "start" in final["mission"]["missions"] and "marshal" in final["mission"]["missions"]
+        assert cli("relocate")["mission"]["course"] == "final"
+        assert cli("light-go")["mission"]["course"] == "final"
+        assert cli("course", "prelim", "--seed", "0")["mission"]["course"] == "prelim"
+        practice = cli("course", "practice")
+        assert practice["course"] == "practice" and "mission" not in practice
         assert cli("track", "type1")["track"] == "type1"
+        assert "mission" not in cli("status")
         assert not any(cli("see", "--out", shots)["lidar_nearest_mm"].values()), "the mat has only tape"
+        back = cli("course", "prelim", "--seed", "1")
+        assert back["track"] == "gym" and back["mission"]["course"] == "prelim"
+        assert cli("course", "practice")["track"] == "gym"
+        assert cli("track", "type1")["track"] == "type1"
         start = cli("status")
         output = cli("run", str(KIT / "examples" / "first_drive.py"))
         assert any(line.startswith("lidar points") for line in output)
@@ -92,12 +106,18 @@ def main() -> None:
             {"id": 3, "method": "tools/call", "params": {"name": "drive", "arguments": {"speed": 3, "seconds": 1}}},
             {"id": 4, "method": "tools/call", "params": {"name": "see", "arguments": {}}},
             {"id": 5, "method": "tools/call", "params": {"name": "drive", "arguments": {}}},
+            {"id": 6, "method": "tools/call", "params": {"name": "course", "arguments": {"name": "final", "seed": 3}}},
+            {"id": 7, "method": "tools/call", "params": {"name": "relocate", "arguments": {}}},
+            {"id": 8, "method": "tools/call", "params": {"name": "course", "arguments": {"name": "practice"}}},
         ]
         done = subprocess.run([*CLI, "mcp"], input="".join(json.dumps({"jsonrpc": "2.0", **r}) + "\n" for r in requests),
                               capture_output=True, text=True, encoding="utf-8", timeout=120)
         replies = {r["id"]: r["result"] for r in map(json.loads, done.stdout.splitlines())}
-        assert len(replies) == 5 and len(replies[2]["tools"]) == 10
+        assert len(replies) == 8 and len(replies[2]["tools"]) == 13
         assert not replies[3].get("isError") and replies[4]["content"][1]["type"] == "image" and replies[5]["isError"]
+        assert not replies[6].get("isError") and "mission" in json.loads(replies[6]["content"][0]["text"])
+        assert not replies[7].get("isError") and not replies[8].get("isError")
+        assert {t["name"] for t in replies[2]["tools"]} >= {"course", "relocate", "start_light"}
         print("MCP ok")
     finally:
         cli("quit")

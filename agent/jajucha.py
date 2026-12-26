@@ -75,7 +75,8 @@ def call(cmd: str, **values) -> dict:
         sim.close()
 
 
-def start(track: str = "", light: str = "", paused: bool = False, port: int = 0) -> dict:
+def start(track: str = "", light: str = "", paused: bool = False, port: int = 0,
+          course: str = "", seed: int = 0) -> dict:
     try:
         status = call("status")
         status["already_running"] = True
@@ -95,6 +96,8 @@ def start(track: str = "", light: str = "", paused: bool = False, port: int = 0)
         env.setdefault("JAJUCHA_PYTHON", sys.executable)
     env["JAJUCHA_DATA_DIR"] = str(data_dir())
     options = [f"--track={track}" if track else "", f"--light={light}" if light else "",
+               f"--course={course}" if course else "",
+               f"--course-seed={seed}" if course else "",
                "--paused" if paused else "", f"--agent-port={port}" if port else ""]
     command += ["--"] + [option for option in options if option]
     flags = 0
@@ -226,8 +229,9 @@ NUMBER, TEXT, BOOL = {"type": "number"}, {"type": "string"}, {"type": "boolean"}
 TOOLS = [
     _tool("start", "Start the simulator (does nothing if it runs). paused=true freezes simulation time between drives, "
           "which is best for an agent that thinks between moves.",
-          {"track": {"type": "string", "enum": ["gym", "type1"]}, "light": {"type": "string", "enum": ["strong", "weak"]}, "paused": BOOL}),
-    _tool("status", "Car and simulator state."),
+          {"track": {"type": "string", "enum": ["gym", "type1"]}, "light": {"type": "string", "enum": ["strong", "weak"]},
+           "course": {"type": "string", "enum": ["practice", "prelim", "final"]}, "seed": NUMBER, "paused": BOOL}),
+    _tool("status", "Car and simulator state. Includes the mission report on mission courses."),
     _tool("see", "Camera pictures (640x400) and the nearest LiDAR hit per direction.",
           {"cameras": {"type": "array", "items": {"type": "string", "enum": list(CAMERAS)}}}),
     _tool("drive", "Drive for some seconds of simulation time, stop, and return the new state. steer -10..10, negative = left "
@@ -237,6 +241,10 @@ TOOLS = [
     _tool("reset", "Put the car back at the start and clear an emergency stop."),
     _tool("set_track", "Choose the track.", {"name": {"type": "string", "enum": ["gym", "type1"]}}, ("name",)),
     _tool("set_light", "Choose the lighting.", {"name": {"type": "string", "enum": ["strong", "weak"]}}, ("name",)),
+    _tool("course", "Choose the competition course on the gym track (practice, prelim, final) and layout seed "
+          "0, 1, 2 = presets, others = seeded random.", {"name": {"type": "string", "enum": ["practice", "prelim", "final"]}, "seed": NUMBER}, ("name",)),
+    _tool("relocate", "Put the car at the restart pose of the last failed section and clear the emergency stop."),
+    _tool("start_light", "Start the starting-light sequence on the gym track."),
     _tool("set_paused", "Freeze or release simulation time.", {"paused": BOOL}, ("paused",)),
     _tool("screenshot", "Picture of the whole simulator window."),
 ]
@@ -249,7 +257,8 @@ def _picture(path: str) -> dict:
 def _use_tool(name: str, args: dict) -> list:
     pictures: list = []
     if name == "start":
-        result = start(args.get("track", ""), args.get("light", ""), bool(args.get("paused")))
+        result = start(args.get("track", ""), args.get("light", ""), bool(args.get("paused")),
+                       course=args.get("course", ""), seed=int(args.get("seed", 0)))
     elif name == "see":
         result = see(args.get("cameras") or ["center"])
         pictures = [_picture(path) for path in result["files"].values()]
@@ -261,6 +270,12 @@ def _use_tool(name: str, args: dict) -> list:
         result = call("drive", left=steer, right=steer, speed=args["speed"], seconds=args["seconds"])
     elif name in ("set_track", "set_light"):
         result = call(name.removeprefix("set_"), name=args["name"])
+    elif name == "course":
+        result = call("course", name=args["name"], seed=int(args.get("seed", 0)))
+    elif name == "relocate":
+        result = call("relocate")
+    elif name == "start_light":
+        result = call("start_light")
     elif name == "set_paused":
         result = call("pause" if args["paused"] else "resume")
     elif name in ("status", "stop", "reset"):
@@ -304,6 +319,8 @@ def main() -> int:
     p = add("start", help="start the simulator")
     p.add_argument("--track", choices=["gym", "type1"], default="")
     p.add_argument("--light", choices=["strong", "weak"], default="")
+    p.add_argument("--course", choices=["practice", "prelim", "final"], default="")
+    p.add_argument("--seed", type=int, default=0, help="mission layout seed")
     p.add_argument("--paused", action="store_true", help="time runs only during `drive`")
     p.add_argument("--port", type=int, default=0)
     add("status", help="car and simulator state")
@@ -319,10 +336,15 @@ def main() -> int:
         p.add_argument("--seconds", type=float, default=1.0)
     for name, text in (("stop", "stop the car"), ("reset", "car back to the start"), ("manual", "give the car to the keyboard"),
                        ("pause", "freeze time"), ("resume", "release time"), ("controller", "run the built-in driver"),
+                       ("relocate", "restart pose of the last failed mission section"),
+                       ("light-go", "start the starting-light signal"),
                        ("quit", "close the simulator"), ("mcp", "serve MCP on stdin/stdout")):
         add(name, help=text)
     for name, choices in (("track", ["gym", "type1"]), ("light", ["strong", "weak"])):
         add(name, help=f"choose the {name}").add_argument("name", choices=choices)
+    p = add("course", help="choose the competition course on the gym track")
+    p.add_argument("name", choices=["practice", "prelim", "final"])
+    p.add_argument("--seed", type=int, default=0, help="0, 1, 2 = presets, others = seeded random")
     add("screenshot", help="picture of the window").add_argument("--out", default="")
     p = add("run", help="run a Python controller that uses `import jchm`")
     p.add_argument("script")
@@ -336,7 +358,7 @@ def main() -> int:
             run_script(args.script, args.args)
             return 0
         if args.command == "start":
-            result = start(args.track, args.light, args.paused, args.port)
+            result = start(args.track, args.light, args.paused, args.port, args.course, args.seed)
         elif args.command == "see":
             result = see([c.strip() for c in args.cameras.split(",") if c.strip()], args.out)
         elif args.command in ("drive", "control"):
@@ -352,6 +374,10 @@ def main() -> int:
                 sim.close()
         elif args.command in ("track", "light"):
             result = call(args.command, name=args.name)
+        elif args.command == "course":
+            result = call("course", name=args.name, seed=args.seed)
+        elif args.command == "light-go":
+            result = call("start_light")
         elif args.command == "screenshot":
             result = {"file": screenshot(args.out)}
         else:

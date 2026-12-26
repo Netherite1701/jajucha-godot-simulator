@@ -82,6 +82,12 @@ var floor_materials: Array[ShaderMaterial] = []
 var exposure_gain: float = 1.0
 var track_name := "gym"
 var light_name := "strong"
+var course_name := "practice"
+var course_seed := 0
+var mission: MissionCourse
+var referee: MissionReferee
+var mission_layout: Dictionary = {}
+var _practice_saved: Array[Dictionary] = []
 # The recorded venue had no hill on the start straight; enable it to practise the ramp.
 var hill_enabled: bool = false
 var camera_effects := {"auto_exposure": true, "noise": true, "motion_blur_s": 0.015, "reflections": true}
@@ -162,6 +168,7 @@ func _ready() -> void:
 	_build_lights()
 	initialize_course()
 	build_terrain_features()
+	_build_mission_runtime()
 	_build_floor_materials()
 	_build_reflections()
 	_build_starting_lights()
@@ -169,6 +176,11 @@ func _ready() -> void:
 	_show_track()
 	set_light(light_name)
 	start_position()
+	if _mission_active():
+		if mission != null:
+			mission.reset_run()
+		if referee != null:
+			referee.reset()
 	apply_calibration()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	Engine.physics_ticks_per_second = 40
@@ -328,16 +340,46 @@ func _physics_process(delta: float) -> void:
 	vehicle.rotation.z = clampf(vehicle.rotation.z, -0.30, 0.30)
 	_sync_sensor_transforms()
 	_update_starting_lights()
-	if absf(commanded_speed_mps) > 0.06:
-		for collision_index in vehicle.get_slide_collision_count():
-			var collision := vehicle.get_slide_collision(collision_index)
-			# The track includes traversable ramps. Treat upward-facing contacts
-			# as road support; only wall-like contacts trigger the safety stop.
-			if collision.get_normal().dot(Vector3.UP) < cos(deg_to_rad(35.0)):
-				var collider := collision.get_collider() as Node
-				var collider_name: String = str(collider.get_path()) if collider != null else "unknown collider"
+	var reported_colliders := {}
+	for collision_index in vehicle.get_slide_collision_count():
+		var collision := vehicle.get_slide_collision(collision_index)
+		# The track includes traversable ramps. Treat upward-facing contacts
+		# as road support; only wall-like contacts count as collisions.
+		if collision.get_normal().dot(Vector3.UP) < cos(deg_to_rad(35.0)):
+			var collider := collision.get_collider() as Node
+			var collider_name: String = str(collider.get_path()) if collider != null else "unknown collider"
+			var body_name: String = str(collider.name) if collider != null else ""
+			if not body_name.is_empty():
+				reported_colliders[body_name] = true
+				if _mission_active() and referee != null and not emergency_stopped:
+					referee.on_collision(body_name)
+			if absf(commanded_speed_mps) > 0.06 and not emergency_stopped:
 				emergency_stop(tr("Chassis collision with %s at %s (normal %s)") % [collider_name, collision.get_position(), collision.get_normal()])
 				break
+	if _mission_active() and referee != null and not emergency_stopped:
+		# Moving parts that touch a slow or stationary car reach the referee too.
+		var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+		var footprint := vehicle.get_node_or_null("VehicleFootprint") as CollisionShape3D
+		if footprint != null and footprint.shape != null:
+			var query := PhysicsShapeQueryParameters3D.new()
+			query.shape = footprint.shape
+			query.transform = footprint.global_transform
+			query.collision_mask = 4
+			query.collide_with_areas = false
+			query.collide_with_bodies = true
+			query.exclude = [vehicle.get_rid()]
+			for hit: Dictionary in space.intersect_shape(query, 8):
+				var hit_body: Variant = hit.get("collider")
+				if hit_body is Node:
+					var hit_name := str((hit_body as Node).name)
+					if hit_name.begins_with("Marshal") and not reported_colliders.has(hit_name):
+						referee.on_collision(hit_name)
+	if _mission_active():
+		if mission != null:
+			mission.step(delta)
+		if referee != null:
+			referee.halted = emergency_stopped
+			referee.step(delta, vehicle.global_position, vehicle.rotation.y, commanded_speed_mps)
 	sim_time_s += delta
 	sensor_timer += delta
 	if sensor_timer >= SENSOR_SAMPLE_INTERVAL_S:
@@ -538,6 +580,14 @@ func toggle_starting_light() -> void:
 	if track_name != "gym":
 		log_event("The starting lights stand on the gym track.")
 		return
+	if _mission_active() and mission != null:
+		if mission.light_running:
+			mission.cancel_light_sequence()
+			log_event("Starting sequence cancelled.")
+		else:
+			mission.start_light_sequence()
+			log_event("Starting signal: four lamps 1.5 s apart, random 3-6 s go.")
+		return
 	starting_lights_active = not starting_lights_active
 	starting_light_start_time = sim_time_s
 	starting_light_count = 0
@@ -568,6 +618,137 @@ func _update_starting_lights() -> void:
 		starting_lights_active = false
 		_set_lights_on(0)
 		log_event("Starting signal GO. Motion remains under keyboard or Python control.")
+
+
+func _build_mission_runtime() -> void:
+	mission = MissionCourse.new()
+	mission.name = "Mission"
+	$World.add_child(mission)
+	mission.event.connect(_on_mission_event)
+	referee = MissionReferee.new()
+
+
+func _on_mission_event(kind: String, data: Dictionary) -> void:
+	if referee != null:
+		referee.on_event(kind, data)
+
+
+func _mission_active() -> bool:
+	return course_name != "practice" and track_name == "gym"
+
+
+func _practice_nodes() -> Array:
+	var nodes: Array = []
+	if has_node("World/Obstacles"):
+		nodes.append_array($World/Obstacles.get_children())
+	if has_node("World/CompetitionTunnel"):
+		nodes.append($World/CompetitionTunnel)
+	for label: String in ["UphillSlopeBlock", "DownhillSlopeBlock"]:
+		if has_node("World/" + label):
+			nodes.append($World.get_node(label))
+	for child: Node in course.get_children():
+		if child.name.begins_with("TrackPanelOverRamp"):
+			nodes.append(child)
+	return nodes
+
+
+## Hides and disables the practice-only props, tunnel and hill for a mission course;
+## restoring puts back every saved visibility, layer, mask and monitoring flag.
+func _disable_practice_objects(disabled: bool) -> void:
+	if disabled and _practice_saved.is_empty():
+		var seen := {}
+		for node: Variant in _practice_nodes():
+			if not (node is Node):
+				continue
+			var items: Array = [node]
+			if node is Node3D:
+				items.append_array((node as Node3D).find_children("*", "CollisionObject3D", true, false))
+			for item: Variant in items:
+				if seen.has(item):
+					continue
+				seen[item] = true
+				var entry := {"node": item}
+				if item is Node3D:
+					entry["visible"] = (item as Node3D).visible
+				if item is CollisionObject3D:
+					entry["layer"] = (item as CollisionObject3D).collision_layer
+					entry["mask"] = (item as CollisionObject3D).collision_mask
+				if item is Area3D:
+					entry["monitoring"] = (item as Area3D).monitoring
+					entry["monitorable"] = (item as Area3D).monitorable
+				_practice_saved.append(entry)
+	for entry: Dictionary in _practice_saved:
+		var item: Variant = entry["node"]
+		if not is_instance_valid(item):
+			continue
+		if entry.has("visible"):
+			(item as Node3D).visible = bool(entry["visible"]) and not disabled
+		if item is CollisionObject3D:
+			(item as CollisionObject3D).collision_layer = int(entry["layer"]) if not disabled else 0
+			(item as CollisionObject3D).collision_mask = int(entry["mask"]) if not disabled else 0
+		if item is Area3D:
+			(item as Area3D).monitoring = bool(entry["monitoring"]) and not disabled
+			(item as Area3D).monitorable = bool(entry["monitorable"]) and not disabled
+	if not disabled:
+		_practice_saved.clear()
+
+
+func _exclude_mission_ramps() -> void:
+	if mission == null:
+		return
+	for node: Node in mission.find_children("Ramp*", "PhysicsBody3D", true, false):
+		vehicle.add_collision_exception_with(node as PhysicsBody3D)
+
+
+func _apply_course() -> void:
+	var active := course_name != "practice"
+	if active and starting_lights_active:
+		starting_lights_active = false
+		_set_lights_on(0)
+	_disable_practice_objects(active)
+	if mission != null:
+		for node: Node in mission.find_children("Ramp*", "PhysicsBody3D", true, false):
+			vehicle.remove_collision_exception_with(node as PhysicsBody3D)
+		mission.clear()
+		mission.visible = active and track_name == "gym"
+	if active:
+		mission_layout = MissionLayout.build(course_name, course_seed)
+		if mission != null:
+			mission.setup(mission_layout, vehicle)
+			_exclude_mission_ramps()
+		if referee != null:
+			referee.setup(mission_layout)
+			referee.reset()
+	else:
+		mission_layout = {}
+	if dashboard != null:
+		dashboard.show_course(course_name, course_seed)
+		if active and referee != null:
+			dashboard.update_mission(referee.report())
+		else:
+			dashboard.update_mission({})
+
+
+func set_course(selected: String, layout_seed: int = 0) -> void:
+	if not MissionLayout.COURSES.has(selected):
+		push_error("Unknown course '%s'; use one of %s." % [selected, ", ".join(MissionLayout.COURSES.keys())])
+		return
+	_notebook_interrupt()
+	var switched_track := false
+	if selected != "practice" and track_name != "gym":
+		_stop_python_process()
+		track_name = "gym"
+		exposure_gain = 1.0
+		switched_track = true
+	course_name = selected
+	course_seed = layout_seed
+	_apply_course()
+	if switched_track:
+		apply_calibration()
+	_show_track()
+	set_light(light_name)
+	restart_run()
+	log_event(tr("Course: %s (layout %d).") % [tr(MissionLayout.COURSES[selected]["label"]), layout_seed])
 
 
 func initialize_course() -> void:
@@ -1048,7 +1229,7 @@ func _surprise_obstacle_reached(body: Node3D) -> void:
 		obstacle.hide()
 		log_event("Surprise obstacle withdrawn after the approach trigger.")
 		await get_tree().create_timer(2.0).timeout
-		if is_instance_valid(obstacle):
+		if is_instance_valid(obstacle) and not _mission_active():
 			obstacle.show()
 			log_event("Surprise obstacle returned for another run.")
 
@@ -1120,12 +1301,55 @@ func restart_run() -> void:
 	commanded_speed_mps = 0.0
 	vehicle.velocity = Vector3.ZERO
 	start_position()
+	if _mission_active():
+		if mission != null:
+			mission.reset_run()
+		if referee != null:
+			referee.reset()
 	status_label.text = tr("Keyboard drive  |  WASD / arrows move  |  Space stops")
 	status_label.add_theme_color_override("font_color", UI_ACCENT)
 
 
-## Command line: `-- --track=type1 --light=weak`.
+func relocate_car() -> void:
+	if not _mission_active() or referee == null:
+		return
+	command_queue.clear()
+	emergency_stopped = false
+	python_override = false
+	manual_mode = true
+	stop_reason = ""
+	target_steering = 0.0
+	speed_request_mps = 0.0
+	commanded_speed_mps = 0.0
+	vehicle.velocity = Vector3.ZERO
+	var pose: Dictionary = referee.restart_pose()
+	var restart_position: Vector3 = pose["position"]
+	vehicle.global_position = restart_position
+	vehicle.rotation = Vector3(0.0, float(pose["yaw"]), 0.0)
+	_sync_sensor_transforms()
+	if status_label != null:
+		status_label.text = tr("Keyboard drive  |  WASD / arrows move  |  Space stops")
+		status_label.add_theme_color_override("font_color", UI_ACCENT)
+	log_event("Relocated after the failed section.")
+	update_hud()
+
+
+func start_starting_light() -> void:
+	if track_name != "gym":
+		log_event("The starting lights stand on the gym track.")
+		return
+	if _mission_active() and mission != null:
+		if not mission.light_running:
+			mission.start_light_sequence()
+		return
+	if not starting_lights_active:
+		toggle_starting_light()
+
+
+## Command line: `-- --track=type1 --light=weak --course=final --course-seed=3`.
 func _read_track_arguments() -> void:
+	var requested_course := "practice"
+	var requested_seed := 0
 	for argument: String in OS.get_cmdline_user_args():
 		var value := argument.get_slice("=", 1)
 		if argument.begins_with("--track="):
@@ -1138,6 +1362,20 @@ func _read_track_arguments() -> void:
 				light_name = value
 			else:
 				push_error("Unknown light '%s'; use one of %s." % [value, ", ".join(LIGHTS.keys())])
+		elif argument.begins_with("--course="):
+			if MissionLayout.COURSES.has(value):
+				requested_course = value
+			else:
+				push_error("Unknown course '%s'; use one of %s." % [value, ", ".join(MissionLayout.COURSES.keys())])
+		elif argument.begins_with("--course-seed="):
+			requested_seed = int(value)
+	if track_name != "gym":
+		requested_course = "practice"
+	if requested_course != "practice":
+		track_name = "gym"
+		course_name = requested_course
+		course_seed = requested_seed
+		_apply_course()
 
 
 func select_track(selected: String) -> void:
@@ -1145,6 +1383,10 @@ func select_track(selected: String) -> void:
 		return
 	_notebook_interrupt()
 	_stop_python_process() # each track has its own controller
+	if selected == "type1" and course_name != "practice":
+		course_name = "practice"
+		course_seed = 0
+		_apply_course()
 	track_name = selected
 	_show_track()
 	set_light(light_name)
@@ -1160,6 +1402,13 @@ func _show_track() -> void:
 		if child == vehicle or not child is Node3D or child is Camera3D or child is Light3D:
 			continue
 		(child as Node3D).visible = (child.name == "Type1Track") == on_mat
+	if mission != null:
+		mission.visible = (not on_mat) and course_name != "practice"
+	if course_name != "practice" and not on_mat:
+		for entry: Dictionary in _practice_saved:
+			var item: Variant = entry["node"]
+			if is_instance_valid(item) and entry.has("visible"):
+				(item as Node3D).visible = false
 	dashboard.show_track(track_name, light_name)
 	_select_track_camera("Fit")
 
@@ -1170,6 +1419,8 @@ func set_light(selected: String) -> void:
 	light_name = selected
 	var level: float = LIGHTS[selected]["level"]
 	GymWorld.set_light(level)
+	if mission != null:
+		mission.set_light(level)
 	var background: Color = TRACKS[track_name]["background"]
 	($World/WorldEnvironment as WorldEnvironment).environment.background_color = Color(background.r * level, background.g * level, background.b * level)
 	for material: ShaderMaterial in floor_materials:
@@ -1178,12 +1429,18 @@ func set_light(selected: String) -> void:
 
 
 func start_position() -> void:
+	var start_yaw := -PI * 0.5
 	if track_name == "type1":
 		vehicle.global_position = TYPE1_ORIGIN + Type1Track.at(Type1Track.START.x, Type1Track.START.y)
+	elif _mission_active():
+		var start_pose: Dictionary = MissionLayout.START_POSE
+		var start_pos: Vector3 = start_pose["position"]
+		vehicle.global_position = start_pos
+		start_yaw = float(start_pose["yaw"])
 	else:
 		# Start at the center of the lower straight's D panel, inside its lane.
 		vehicle.global_position = course.to_global(course.map_to_local(Vector3i(4, 0, 5)))
-	vehicle.rotation = Vector3(0.0, -PI * 0.5, 0.0)
+	vehicle.rotation = Vector3(0.0, start_yaw, 0.0)
 	commanded_speed_mps = 0.0
 	vehicle.velocity = Vector3.ZERO
 	_sync_sensor_transforms()
@@ -1215,8 +1472,10 @@ func _build_ui() -> void:
 	dashboard.camera_requested.connect(_select_track_camera)
 	dashboard.world_input.connect(_handle_track_input)
 	dashboard.set_track_choices(TRACKS, LIGHTS)
+	dashboard.set_course_choices(MissionLayout.COURSES)
 	dashboard.track_selected.connect(select_track)
 	dashboard.light_selected.connect(set_light)
+	dashboard.course_selected.connect(func(selected: String): set_course(selected, 0))
 	dashboard.notebook_workspace.execute_requested.connect(_notebook_execute)
 	dashboard.notebook_workspace.interrupt_requested.connect(_notebook_interrupt)
 	dashboard.notebook_workspace.restart_requested.connect(_notebook_restart)
@@ -1254,6 +1513,11 @@ func _on_control_button(caption: String) -> void:
 			sim_paused = true
 			step_once = true
 		"Lights": toggle_starting_light()
+		"NewLayout":
+			if course_name != "practice":
+				set_course(course_name, course_seed + 1)
+		"Relocate":
+			relocate_car()
 		"CheckUpdates": _request_update_check()
 	update_hud()
 
@@ -1304,6 +1568,11 @@ func update_hud() -> void:
 		status_label.add_theme_color_override("font_color", Color("d7a77e"))
 	else:
 		status_label.add_theme_color_override("font_color", UI_ACCENT)
+	if dashboard != null:
+		if _mission_active() and referee != null:
+			dashboard.update_mission(referee.report())
+		else:
+			dashboard.update_mission({})
 	lidar_view.queue_redraw()
 
 
@@ -1978,6 +2247,8 @@ func track_forward_slope(direction: Vector3) -> float:
 
 
 func track_surface_height(x: float, z: float) -> float:
+	if _mission_active():
+		return MissionLayout.height_at(mission_layout, x, z)
 	if not hill_enabled or absf(z - 2.70) > 0.46:
 		return 0.0
 	if x >= 0.9 and x < 1.8:

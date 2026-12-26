@@ -6,6 +6,20 @@ signal camera_requested(mode: String)
 signal world_input(event: InputEvent)
 signal track_selected(track: String)
 signal light_selected(light: String)
+signal course_selected(course: String)
+
+const MISSION_LABELS := {
+	"start": "Starting light",
+	"tunnel": "Tunnel",
+	"ramp": "Ramp",
+	"zone_a": "Obstacle zone A",
+	"zone_b": "Obstacle zone B",
+	"flag": "Yellow flag",
+	"meter": "Speed measurement",
+	"marshal": "Sudden obstacle",
+	"pit_sign": "Pit sign",
+	"finish": "Finish",
+}
 
 const BACKGROUND := Color("101820")
 const SURFACE := Color("192630")
@@ -32,7 +46,14 @@ var controls: Dictionary = {}
 var view_buttons: Dictionary = {}
 var track_select: OptionButton
 var light_select: OptionButton
+var course_select: OptionButton
 var lights_button: Button
+var mission_panel: PanelContainer
+var mission_summary: Label
+var mission_lines: Label
+var mission_events: Label
+var new_layout_button: Button
+var relocate_button: Button
 var camera_strip: HBoxContainer
 var sidebar: TabContainer
 var mode_label: Label
@@ -182,6 +203,8 @@ func _build_track(parent: VBoxContainer) -> void:
 	heading.add_child(track_select)
 	light_select = _choice("Room light. Weak light is darker, so the cameras get grainier.", light_selected)
 	heading.add_child(light_select)
+	course_select = _choice("Choose the competition course. Only on the gym track.", course_selected)
+	heading.add_child(course_select)
 	_spacer(heading)
 	for mode in ["Orbit", "Follow", "Top", "Fit"]:
 		var button := _button(mode)
@@ -233,6 +256,37 @@ func _build_camera_strip(parent: VBoxContainer) -> void:
 		camera_views[entry[0]] = view
 
 
+func _build_mission_panel(parent: VBoxContainer) -> void:
+	var content := _vbox(6)
+	mission_panel = _panel(content, false, 10)
+	mission_panel.visible = false
+	parent.add_child(mission_panel)
+	var header := _hbox(6)
+	content.add_child(header)
+	header.add_child(_heading("MISSION"))
+	_spacer(header)
+	new_layout_button = _compact_button("New layout", "Generate the next layout seed for this course.")
+	new_layout_button.pressed.connect(func(): action_requested.emit("NewLayout"))
+	header.add_child(new_layout_button)
+	relocate_button = _compact_button("Relocate", "Put the car at the restart pose of the last section.")
+	relocate_button.pressed.connect(func(): action_requested.emit("Relocate"))
+	header.add_child(relocate_button)
+	mission_summary = _label("Waiting", 12, ACCENT, true)
+	content.add_child(mission_summary)
+	mission_lines = _label("", 12, TEXT, true)
+	content.add_child(mission_lines)
+	mission_events = _label("", 11, MUTED, true)
+	content.add_child(mission_events)
+
+
+func _compact_button(caption: String, hint: String) -> Button:
+	var button := _button(caption)
+	button.custom_minimum_size.y = 24
+	button.add_theme_font_size_override("font_size", 11)
+	button.tooltip_text = tr(hint)
+	return button
+
+
 func _build_overview(parent: VBoxContainer) -> void:
 	var telemetry := _vbox(6)
 	parent.add_child(_panel(telemetry))
@@ -254,6 +308,7 @@ func _build_overview(parent: VBoxContainer) -> void:
 	telemetry.add_child(telemetry_label)
 	bridge_value = _label("Controller ready", 12, ACCENT)
 	telemetry.add_child(bridge_value)
+	_build_mission_panel(parent)
 	var lidar_card := _vbox(8)
 	parent.add_child(_panel(lidar_card))
 	var lidar_heading := _hbox(8)
@@ -409,6 +464,47 @@ func show_track(track: String, light: String) -> void:
 			if select.get_item_metadata(index) == pair[1]:
 				select.select(index)
 	lights_button.disabled = track != "gym"
+
+
+func set_course_choices(courses: Dictionary) -> void:
+	course_select.clear()
+	for id: String in courses:
+		course_select.add_item(tr(courses[id]["label"]))
+		course_select.set_item_metadata(-1, id)
+
+
+func show_course(course: String, _seed: int) -> void:
+	if course_select != null:
+		for index in course_select.item_count:
+			if course_select.get_item_metadata(index) == course:
+				course_select.select(index)
+	mission_panel.visible = course != "practice"
+
+
+func update_mission(report: Dictionary) -> void:
+	if mission_panel == null:
+		return
+	var course := str(report.get("course", "practice"))
+	if report.is_empty() or course == "practice":
+		mission_panel.visible = false
+		return
+	mission_panel.visible = true
+	var state := str(report.get("state", "waiting"))
+	mission_summary.text = "%s  ·  %.1f s  ·  %s %d" % [tr(state), float(report.get("clock_s", 0.0)), tr("Score"), int(report.get("score", 100))]
+	var missions: Dictionary = report.get("missions", {})
+	var lines: Array[String] = []
+	for id: String in missions:
+		var label: String = str(MISSION_LABELS.get(id, id))
+		lines.append("%s: %s" % [tr(label), tr(str(missions[id]))])
+	mission_lines.text = "\n".join(lines)
+	var event_lines: Array[String] = []
+	var events: Array = report.get("events", [])
+	var first := maxi(0, events.size() - 3)
+	for i in range(first, events.size()):
+		var entry: Variant = events[i]
+		if entry is Dictionary:
+			event_lines.append("%5.1fs  %s" % [float(entry.get("t", 0.0)), tr(str(entry.get("text", "")))])
+	mission_events.text = "\n".join(event_lines)
 
 
 func select_camera(selected: String) -> void:

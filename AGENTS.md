@@ -53,6 +53,11 @@ jchm.camera.show_image(grid)                   # 시뮬레이터의 Python 출�
 - 자동차는 명령 후 약 0.15초 뒤에 반응합니다.
 - 트랙: `gym` (경기 코스, 0.9 m 패널 41개) 및 `type1` (검은색 위 흰색 테이프, 주변에
   LiDAR가 볼 것이 없음). 조명: `strong`, `weak`.
+- 대회 코스: `gym`에서 `jajucha course final --seed 3`(예선은 `prelim`, 연습은 `practice`)으로 미션을 켭니다.
+  시드 0–2는 프리셋, 그 외는 시드 기반 무작위 배치입니다. `jajucha light-go`는 스타팅 라이트를 시작하고,
+  `jajucha relocate`는 실패한 구간 다음 자세로 옮기며 비상 정지를 해제합니다. 대회 코스에서 `status.mission`은
+  심판 보고서(상태, 시계, 점수, 미션별 결과, 최근 이벤트)이고 연습 코스에는 없습니다. `type1`을 고르면 미션이
+  꺼지고, 대회 코스를 고르면 `gym`으로 돌아갑니다. 미션과 채점 규칙은 `docs/MISSIONS.md`를 참조하세요.
 - `status.pose`는 디버깅용 시뮬레이터 실제값(ground truth)입니다. 실제 자동차는 이를 측정할 수 없으며, 이를 기준으로 주행하지 마세요.
 - 창 앞에 있는 사람이 언제든지 자동차를 멈출 수 있습니다 (Space 또는 F8). `status.emergency_stopped`가 이를 알려주고, `reset`이 해제합니다.
 - `jajucha stop`은 모든 움직임을 끝냅니다 (자동차가 정지 상태로 제동). 스크립트가 설정한 모터는 스크립트가 종료될 때 멈춥니다.

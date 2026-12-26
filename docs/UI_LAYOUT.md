@@ -9,10 +9,18 @@ Run controller starts the supplied script; Manual drive returns control to
 WASD or the arrows. Pause changes to Resume, and Step is enabled while paused.
 The header shows Manual, Autonomous, Paused or Stopped.
 
+The track card's heading also holds a **Course** choice next to track and light.
+On mission courses (**Preliminary**, **Final**) the sidebar Overview shows a
+compact mission panel with state, clock, score, one line per mission and last
+events, plus **New layout** (next seed) and **Relocate** buttons. The panel and
+buttons are hidden on **Practice**, so the default layout is unchanged. The
+panel scrolls inside the Overview tab and does not push other controls out at
+1080 x 680.
+
 The sidebar has three tabs:
 
 - **Overview**: speed, steering, elapsed time, position, controller connection,
-  a LiDAR plot, and recent activity.
+  the mission panel on mission courses, a LiDAR plot, and recent activity.
 - **Vision**: the live controller output and stereo depth/validity previews.
 - **Setup**: keyboard shortcuts, starting lights, dimensions, and calibration.
 

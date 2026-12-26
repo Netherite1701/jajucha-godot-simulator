@@ -144,10 +144,12 @@ func _fail(client: Dictionary, request: Dictionary, message: String) -> void:
 
 func _status() -> Dictionary:
 	var vehicle: Node3D = sim.vehicle
-	return {
+	var state := {
 		"version": sim.APP_VERSION,
 		"track": sim.track_name,
 		"light": sim.light_name,
+		"course": sim.course_name,
+		"course_seed": sim.course_seed,
 		"time_s": snappedf(sim.sim_time_s, 0.001),
 		"frame": sim.frame_id,
 		"paused": sim.sim_paused,
@@ -159,6 +161,9 @@ func _status() -> Dictionary:
 		# Ground truth for debugging. The real car cannot measure it.
 		"pose": {"x_m": snappedf(vehicle.position.x - sim.TRACKS[sim.track_name]["origin"].x, 0.001), "z_m": snappedf(vehicle.position.z, 0.001), "heading_deg": snappedf(rad_to_deg(vehicle.rotation.y), 0.1)},
 	}
+	if sim.course_name != "practice" and sim.referee != null:
+		state["mission"] = sim.referee.report()
+	return state
 
 
 func _driver() -> String:
@@ -290,6 +295,31 @@ func _handle(client: Dictionary, request: Dictionary) -> void:
 				_fail(client, request, "light must be one of: " + ", ".join(sim.LIGHTS.keys()))
 			else:
 				sim.set_light(light)
+				_reply(client, request, _status())
+		"course":
+			var course := str(request.get("name", ""))
+			if not MissionLayout.COURSES.has(course):
+				_fail(client, request, "course must be one of: " + ", ".join(MissionLayout.COURSES.keys()))
+			else:
+				if not drive.is_empty():
+					_finish_drive("course changed")
+				holder = 0
+				sim.set_course(course, int(request.get("seed", 0)))
+				sim._render_sensor_bundle()
+				_reply(client, request, _status())
+		"relocate":
+			if not drive.is_empty():
+				_finish_drive("relocate requested")
+			holder = 0
+			sim.relocate_car()
+			sim._render_sensor_bundle()
+			_reply(client, request, _status())
+		"start_light":
+			if sim.track_name != "gym":
+				_fail(client, request, "The starting light runs on the gym track.")
+			else:
+				sim.start_starting_light()
+				sim.update_hud()
 				_reply(client, request, _status())
 		"pause", "resume":
 			if not drive.is_empty():

@@ -23,7 +23,7 @@ Layout of the repository after cleanup. "Local-only" entries are not in git
 | `assets/` | tracked | Shaders, meshes, panel textures, mission sign artwork | - |
 | `build/` | local-only | Keeps only `runtime/` (private Python runtime) and `godot/` (Godot export output); everything else is disposable packaging/test output | `scripts/build_python_runtime.ps1` (runtime), `scripts/package_release.ps1` (godot) |
 | `calibration.json` | tracked | Camera/vehicle calibration (intrinsics, frame, image size) | - |
-| `docs/` | tracked (`docs/.gdignore` stops Godot importing it) | Project docs | - |
+| `docs/` | tracked (`docs/.gdignore` stops Godot importing it) | Project docs; mission courses and scoring are in `docs/MISSIONS.md` | - |
 | `docs/manual/` | tracked once committed | Page-cited digest of the official manuals; read this instead of the PDFs, which are not in the repo | - |
 | `export_presets.cfg` | tracked | Godot "Windows Desktop" export preset; output to `build/godot/` | - |
 | `export_templates/` | local-only | Godot Windows export template exe used by `scripts/package_release.ps1` | Extracted from the Godot 4.7.2 export templates download (CI downloads its own in `.github/workflows/windows-release.yml`) |
@@ -51,6 +51,7 @@ Removed in the 2026-11-13 cleanup: `.venv-release/`, the empty Godot editor fold
 - `scenes/main.tscn`: Main scene; wires `main.gd`, `simulator_dashboard.gd` and `course_assembly.tscn` with the environment.
 - `scripts/main.gd`: Main `Node3D` controller; vehicle/camera constants (tile size, widths, camera and LiDAR placement) and simulation loop.
 - `scripts/course_data.gd`: `CourseData` class; tile grid layout of the course (`ROWS_FROM_TOP`) and course constants.
+- `scripts/mission_layout.gd`, `scripts/mission_course.gd`, `scripts/mission_referee.gd`: mission course layout, visuals/collision and scoring; see `docs/MISSIONS.md`.
 - `python_bridge/jchm.py`: Notebook-safe Jajucha API; authenticated local RPCs to Godot.
 - `python_bridge/notebook_host.py`: Loopback notebook host; user code runs only in a child IPython kernel.
 - `calibration.json`: Camera intrinsics, vehicle coordinate frame (rear-axle origin, x forward), image size 640x400.
